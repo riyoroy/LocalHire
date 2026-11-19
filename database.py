@@ -30,6 +30,37 @@ def _hash_seed_password(password: str) -> Tuple[str, str]:
     return pwd_hash, salt
 
 
+class WorkerRating(tuple):
+    """Container for worker rating metrics supporting tuple unpacking, attributes, and dict access."""
+
+    def __new__(cls, avg_rating: Optional[float], review_count: int) -> "WorkerRating":
+        return super().__new__(cls, (avg_rating, review_count))
+
+    @property
+    def avg_rating(self) -> Optional[float]:
+        return self[0]
+
+    @property
+    def review_count(self) -> int:
+        return self[1]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key == "avg_rating":
+            return self[0]
+        if key == "review_count":
+            return self[1]
+        return default
+
+    def __getitem__(self, item: Any) -> Any:
+        if isinstance(item, str):
+            if item == "avg_rating":
+                return self[0]
+            if item == "review_count":
+                return self[1]
+            raise KeyError(item)
+        return tuple.__getitem__(self, item)
+
+
 def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
     """Initializes tables and seeds initial data if database is fresh."""
     conn = get_connection(db_path)
@@ -118,6 +149,23 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         issued_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (worker_id) REFERENCES users(user_id),
         FOREIGN KEY (complaint_id) REFERENCES complaints(complaint_id)
+    );
+    """)
+
+    # 6. Reviews table
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS reviews (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL,
+        employer_id INTEGER NOT NULL,
+        worker_id INTEGER NOT NULL,
+        rating INTEGER CHECK(rating BETWEEN 1 AND 5) NOT NULL,
+        comment TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(job_id, worker_id),
+        FOREIGN KEY (job_id) REFERENCES jobs(job_id),
+        FOREIGN KEY (employer_id) REFERENCES users(user_id),
+        FOREIGN KEY (worker_id) REFERENCES users(user_id)
     );
     """)
 
@@ -527,14 +575,16 @@ def get_worker_applications(worker_id: int, db_path: str = DEFAULT_DB_PATH) -> L
 
 
 def get_job_applicants(job_id: int, db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
-    """Fetches all applicants for a given job with worker profile & active strikes."""
+    """Fetches all applicants for a given job with worker profile, active strikes, and ratings."""
     conn = get_connection(db_path)
     cur = conn.cursor()
     cur.execute("""
     SELECT a.*,
            u.name as worker_name, u.phone as worker_phone, u.district as worker_district,
            u.locality as worker_locality, u.is_suspended as worker_is_suspended,
-           (SELECT COUNT(*) FROM strikes s WHERE s.worker_id = u.user_id AND s.is_active = 1) as active_strikes_count
+           (SELECT COUNT(*) FROM strikes s WHERE s.worker_id = u.user_id AND s.is_active = 1) as active_strikes_count,
+           (SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.worker_id = u.user_id) as avg_rating,
+           (SELECT COUNT(*) FROM reviews r WHERE r.worker_id = u.user_id) as review_count
     FROM applications a
     JOIN users u ON a.worker_id = u.user_id
     WHERE a.job_id = ?
@@ -882,6 +932,124 @@ def reverse_strike(strike_id: int, admin_id: Optional[int] = None, db_path: str 
         "remaining_active_strikes": remaining_strikes,
         "suspension_cleared": suspension_cleared,
     }
+
+
+# ==============================================================================
+# REVIEWS & RATINGS OPERATIONS
+# ==============================================================================
+
+def submit_review(
+    job_id: int,
+    employer_id: int,
+    worker_id: int,
+    rating: int,
+    comment: Optional[str] = "",
+    db_path: str = DEFAULT_DB_PATH,
+) -> int:
+    """
+    Submits a 1-5 star review for an accepted worker on a job,
+    and updates the application status to 'completed'.
+    """
+    try:
+        rating_int = int(rating)
+        if not (1 <= rating_int <= 5):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise ValueError("Rating must be an integer between 1 and 5.")
+
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+
+    # Verify job exists and belongs to this employer
+    cur.execute("SELECT employer_id, title FROM jobs WHERE job_id = ?", (job_id,))
+    job = cur.fetchone()
+    if not job:
+        conn.close()
+        raise ValueError("Job listing not found.")
+
+    if job["employer_id"] != employer_id:
+        conn.close()
+        raise ValueError("Unauthorized: this job listing does not belong to your account.")
+
+    # Verify worker application exists for this job
+    cur.execute(
+        "SELECT application_id, status FROM applications WHERE job_id = ? AND worker_id = ?",
+        (job_id, worker_id),
+    )
+    app_row = cur.fetchone()
+    if not app_row:
+        conn.close()
+        raise ValueError("Application record not found for this worker and job.")
+
+    clean_comment = comment.strip() if comment else ""
+
+    try:
+        cur.execute(
+            """
+            INSERT INTO reviews (job_id, employer_id, worker_id, rating, comment)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(job_id, worker_id) DO UPDATE SET
+                rating = excluded.rating,
+                comment = excluded.comment,
+                created_at = CURRENT_TIMESTAMP
+            """,
+            (job_id, employer_id, worker_id, rating_int, clean_comment),
+        )
+        review_id = cur.lastrowid
+
+        # Update application status to 'completed'
+        cur.execute(
+            "UPDATE applications SET status = 'completed' WHERE job_id = ? AND worker_id = ?",
+            (job_id, worker_id),
+        )
+
+        conn.commit()
+        return review_id
+    except sqlite3.IntegrityError as e:
+        conn.close()
+        raise ValueError(f"Review submission error: {e}")
+    finally:
+        conn.close()
+
+
+def get_worker_rating(worker_id: int, db_path: str = DEFAULT_DB_PATH) -> WorkerRating:
+    """Returns the average rating (rounded to 1 decimal) and total review count for a worker."""
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT ROUND(AVG(rating), 1) as avg_rating, COUNT(*) as review_count
+        FROM reviews
+        WHERE worker_id = ?
+        """,
+        (worker_id,),
+    )
+    row = cur.fetchone()
+    conn.close()
+
+    if row and row["review_count"] > 0:
+        return WorkerRating(round(float(row["avg_rating"]), 1), int(row["review_count"]))
+    return WorkerRating(None, 0)
+
+
+def get_worker_reviews(worker_id: int, db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
+    """Fetches all reviews received by a worker, joined with employer name and job title."""
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT r.*, u.name as employer_name, j.title as job_title
+        FROM reviews r
+        JOIN users u ON r.employer_id = u.user_id
+        JOIN jobs j ON r.job_id = j.job_id
+        WHERE r.worker_id = ?
+        ORDER BY r.review_id DESC
+        """,
+        (worker_id,),
+    )
+    rows = cur.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 # ==============================================================================

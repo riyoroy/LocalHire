@@ -4,6 +4,14 @@ Features Job Feed with Haversine distance calculations, filtering, sorting,
 application status tracking, strike awareness, and wage-theft dispute reporting.
 """
 
+import os
+import sys
+
+# Ensure project root directory is on sys.path so direct file execution works
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
 from typing import Any, Dict, List, Optional
 import customtkinter as ctk
 
@@ -12,14 +20,17 @@ from coordinates import calculate_distance, format_distance, JOB_CATEGORIES
 from views.base_view import (
     BaseView,
     COLOR_CARD,
+    COLOR_CARD_ALT,
     COLOR_CARD_HOVER,
     COLOR_BORDER,
+    COLOR_INPUT_BG,
     COLOR_PRIMARY,
     COLOR_PRIMARY_HOVER,
     COLOR_SECONDARY,
     COLOR_SECONDARY_HOVER,
     COLOR_MUTED_TEXT,
     COLOR_TITLE_TEXT,
+    COLOR_BODY_TEXT,
     COLOR_SUCCESS,
     COLOR_SUCCESS_HOVER,
     COLOR_WARNING,
@@ -46,11 +57,11 @@ class WorkerView(BaseView):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        """Builds header, tabs, and content areas."""
-        # Top Header
+        """Builds header, navigation tabview, and content panes."""
+        # Top Header Ribbon
         self.create_header(
             title="Worker Dashboard",
-            subtitle="Browse nearby shifts, track applications, and protect your wages.",
+            subtitle="Browse nearby verified shifts, track applications, and protect your wages.",
         )
 
         user = self.app.session.current_user
@@ -59,15 +70,21 @@ class WorkerView(BaseView):
 
         # Suspension Alert Banner if suspended
         if user.get("is_suspended", 0) == 1:
-            susp_frame = ctk.CTkFrame(self, fg_color="#7f1d1d", corner_radius=8, height=44)
-            susp_frame.pack(fill="x", padx=16, pady=(0, 8))
+            susp_frame = ctk.CTkFrame(
+                self,
+                fg_color="#450a0a",
+                border_width=1,
+                border_color=COLOR_DANGER,
+                corner_radius=10,
+            )
+            susp_frame.pack(fill="x", padx=20, pady=(0, 10))
 
             lbl = ctk.CTkLabel(
                 susp_frame,
-                text="⚠️ ACCOUNT SUSPENDED: You have accumulated 3 active strikes for reported no-shows. "
-                     "New job applications are disabled. Contact the administrator for dispute resolution.",
+                text="⚠️ ACCOUNT SUSPENDED: You have accumulated 3 active strikes for verified employer no-shows. "
+                     "New job applications are temporarily disabled. Review your record below or contact support.",
                 font=FONT_BODY_BOLD,
-                text_color="#fecaca",
+                text_color="#fca5a5",
             )
             lbl.pack(padx=16, pady=10)
 
@@ -76,12 +93,15 @@ class WorkerView(BaseView):
             self,
             segmented_button_selected_color=COLOR_PRIMARY,
             segmented_button_selected_hover_color=COLOR_PRIMARY_HOVER,
+            segmented_button_unselected_color=COLOR_CARD,
+            segmented_button_unselected_hover_color=COLOR_CARD_HOVER,
+            corner_radius=12,
         )
-        self.tabview.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+        self.tabview.pack(fill="both", expand=True, padx=20, pady=(0, 14))
 
-        self.tab_feed = self.tabview.add("  Browse Jobs  ")
+        self.tab_feed = self.tabview.add("  Browse Shifts  ")
         self.tab_applications = self.tabview.add("  My Applications  ")
-        self.tab_disputes = self.tabview.add("  Disputes & Strikes  ")
+        self.tab_disputes = self.tabview.add("  Account Standing & Reviews  ")
 
         self._build_job_feed_tab()
         self._build_applications_tab()
@@ -93,70 +113,94 @@ class WorkerView(BaseView):
     def _build_job_feed_tab(self) -> None:
         tab = self.tab_feed
 
-        # Filters Bar
-        filter_bar = ctk.CTkFrame(tab, fg_color=COLOR_CARD, corner_radius=10, border_width=1, border_color=COLOR_BORDER)
-        filter_bar.pack(fill="x", padx=8, pady=(8, 10))
+        # Filters Ribbon
+        filter_bar = ctk.CTkFrame(
+            tab,
+            fg_color=COLOR_CARD,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        filter_bar.pack(fill="x", padx=6, pady=(6, 10))
+
+        bar_inner = ctk.CTkFrame(filter_bar, fg_color="transparent")
+        bar_inner.pack(fill="x", padx=12, pady=10)
 
         # Category Filter
-        cat_frame = ctk.CTkFrame(filter_bar, fg_color="transparent")
-        cat_frame.pack(side="left", padx=10, pady=8)
+        cat_frame = ctk.CTkFrame(bar_inner, fg_color="transparent")
+        cat_frame.pack(side="left", padx=(0, 12))
         ctk.CTkLabel(cat_frame, text="Category", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         self.cat_filter = ctk.CTkOptionMenu(
             cat_frame,
             values=["All Categories"] + JOB_CATEGORIES,
             command=lambda _: self.refresh_job_feed(),
-            height=32,
+            height=34,
             font=FONT_SMALL,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_PRIMARY,
+            button_hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
         )
         self.cat_filter.pack()
 
         # Distance Filter
-        dist_frame = ctk.CTkFrame(filter_bar, fg_color="transparent")
-        dist_frame.pack(side="left", padx=10, pady=8)
-        ctk.CTkLabel(dist_frame, text="Radius", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        dist_frame = ctk.CTkFrame(bar_inner, fg_color="transparent")
+        dist_frame.pack(side="left", padx=(0, 12))
+        ctk.CTkLabel(dist_frame, text="Proximity Radius", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         self.dist_filter = ctk.CTkOptionMenu(
             dist_frame,
             values=["All Distances", "Within 5 km", "Within 10 km", "Within 25 km", "Within 50 km"],
             command=lambda _: self.refresh_job_feed(),
-            height=32,
+            height=34,
             font=FONT_SMALL,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_PRIMARY,
+            button_hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
         )
         self.dist_filter.pack()
 
         # Sort Filter
-        sort_frame = ctk.CTkFrame(filter_bar, fg_color="transparent")
-        sort_frame.pack(side="left", padx=10, pady=8)
+        sort_frame = ctk.CTkFrame(bar_inner, fg_color="transparent")
+        sort_frame.pack(side="left", padx=(0, 12))
         ctk.CTkLabel(sort_frame, text="Sort By", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         self.sort_filter = ctk.CTkOptionMenu(
             sort_frame,
             values=["Nearest First", "Highest Pay", "Newest First"],
             command=lambda _: self.refresh_job_feed(),
-            height=32,
+            height=34,
             font=FONT_SMALL,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_PRIMARY,
+            button_hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
         )
         self.sort_filter.pack()
 
-        # Refresh Button
+        # Refresh Action Button
         btn_refresh = ctk.CTkButton(
-            filter_bar,
-            text="🔄 Refresh",
-            width=90,
-            height=32,
+            bar_inner,
+            text="🔄 Refresh Feed",
+            width=110,
+            height=34,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_SECONDARY,
-            hover_color=COLOR_SECONDARY_HOVER,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_HOVER,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            corner_radius=8,
             command=self.refresh_job_feed,
         )
-        btn_refresh.pack(side="right", padx=12, pady=8)
+        btn_refresh.pack(side="right", pady=(14, 0))
 
         # Scrollable Feed Container
         self.feed_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
-        self.feed_scroll.pack(fill="both", expand=True, padx=4, pady=4)
+        self.feed_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_job_feed()
 
     def refresh_job_feed(self) -> None:
-        """Fetches open jobs, applies distance calculation and filters, renders job cards."""
+        """Fetches open jobs, applies distance calculation and filters, renders modern job cards."""
         for widget in self.feed_scroll.winfo_children():
             widget.destroy()
 
@@ -209,14 +253,20 @@ class WorkerView(BaseView):
             processed_jobs.sort(key=lambda j: j["job_id"], reverse=True)
 
         if not processed_jobs:
-            empty_box = ctk.CTkFrame(self.feed_scroll, fg_color=COLOR_CARD, corner_radius=12)
-            empty_box.pack(fill="x", padx=16, pady=24)
+            empty_box = ctk.CTkFrame(
+                self.feed_scroll,
+                fg_color=COLOR_CARD,
+                corner_radius=14,
+                border_width=1,
+                border_color=COLOR_BORDER,
+            )
+            empty_box.pack(fill="x", padx=16, pady=32)
             ctk.CTkLabel(
                 empty_box,
-                text="No jobs found matching your filters.\nTry selecting 'All Distances' or 'All Categories'.",
+                text="No jobs found matching your filters.\nTry widening your search radius or selecting 'All Categories'.",
                 font=FONT_BODY,
                 text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=24)
+            ).pack(pady=32)
             return
 
         # Render Job Cards
@@ -224,7 +274,7 @@ class WorkerView(BaseView):
             self._render_job_card(job, applied_status=applied_job_ids.get(job["job_id"]))
 
     def _render_job_card(self, job: Dict[str, Any], applied_status: Optional[str]) -> None:
-        """Renders an individual job card."""
+        """Renders an individual job card with visual tokens and quick action button."""
         user = self.app.session.current_user
         is_suspended = bool(user and user.get("is_suspended", 0) == 1)
 
@@ -235,115 +285,141 @@ class WorkerView(BaseView):
             border_width=1,
             border_color=COLOR_BORDER,
         )
-        card.pack(fill="x", padx=8, pady=6)
+        card.pack(fill="x", padx=6, pady=6)
 
         # Content Grid
         content = ctk.CTkFrame(card, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=16, pady=14)
 
-        # Top row: Title, Category pill, Distance pill
+        # Top row: Title, Category Badge, Pay Chip
         top_row = ctk.CTkFrame(content, fg_color="transparent")
         top_row.pack(fill="x")
 
-        title_lbl = ctk.CTkLabel(
-            top_row,
+        # Left title + Category chip
+        title_box = ctk.CTkFrame(top_row, fg_color="transparent")
+        title_box.pack(side="left")
+
+        ctk.CTkLabel(
+            title_box,
             text=job["title"],
             font=FONT_CARD_TITLE,
             text_color=COLOR_TITLE_TEXT,
-        )
-        title_lbl.pack(side="left")
+        ).pack(side="left")
 
-        # Category Badge
         cat_badge = ctk.CTkLabel(
-            top_row,
+            title_box,
             text=f" {job['category']} ",
             font=FONT_BADGE,
-            fg_color=COLOR_SECONDARY,
-            text_color="#ffffff",
+            fg_color=COLOR_CARD_ALT,
+            text_color="#93c5fd",
             corner_radius=6,
         )
         cat_badge.pack(side="left", padx=10)
 
-        # Distance Badge
+        # Right Pay Tag (Prominent Emerald Pill)
+        pay_box = ctk.CTkFrame(top_row, fg_color="#064e3b", corner_radius=8, border_width=1, border_color="#059669")
+        pay_box.pack(side="right")
+
+        pay_inner = ctk.CTkFrame(pay_box, fg_color="transparent")
+        pay_inner.pack(padx=10, pady=4)
+
+        ctk.CTkLabel(
+            pay_inner,
+            text=f"₹{job['payment']:.0f}",
+            font=("Segoe UI", 16, "bold"),
+            text_color="#34d399",
+        ).pack(side="left")
+        ctk.CTkLabel(pay_inner, text=" / shift", font=FONT_SMALL, text_color="#a7f3d0").pack(side="left", padx=(2, 0))
+
+        # Middle row: Employer, Locality, Proximity, Shift Date & Timing
+        mid_row = ctk.CTkFrame(content, fg_color="transparent")
+        mid_row.pack(fill="x", pady=(10, 8))
+
         dist_km = job.get("distance_km")
         dist_str = format_distance(dist_km)
-        dist_badge_color = "#047857" if (dist_km is not None and dist_km <= 10.0) else "#0369a1"
-        dist_badge = ctk.CTkLabel(
-            top_row,
-            text=f" 📍 {dist_str} ",
+
+        # Proximity color token
+        if dist_km is not None and dist_km <= 5.0:
+            p_bg, p_fg = "#064e3b", "#34d399"
+        elif dist_km is not None and dist_km <= 15.0:
+            p_bg, p_fg = "#0c4a6e", "#38bdf8"
+        else:
+            p_bg, p_fg = "#1e293b", "#94a3b8"
+
+        tags_line = ctk.CTkFrame(mid_row, fg_color="transparent")
+        tags_line.pack(anchor="w")
+
+        # Proximity chip
+        ctk.CTkLabel(
+            tags_line,
+            text=f" 📍 {job['locality']} ({dist_str}) ",
             font=FONT_BADGE,
-            fg_color=dist_badge_color,
-            text_color="#ffffff",
+            fg_color=p_bg,
+            text_color=p_fg,
             corner_radius=6,
-        )
-        dist_badge.pack(side="left")
+        ).pack(side="left", padx=(0, 8))
 
-        # Middle row: Employer, Locality, Shift Date & Timing
-        mid_row = ctk.CTkFrame(content, fg_color="transparent")
-        mid_row.pack(fill="x", pady=(8, 8))
+        # Schedule chip
+        ctk.CTkLabel(
+            tags_line,
+            text=f" 🕒 {job['job_date']}  |  {job['start_time']} - {job['end_time']} ",
+            font=FONT_BADGE,
+            fg_color=COLOR_CARD_ALT,
+            text_color=COLOR_BODY_TEXT,
+            corner_radius=6,
+        ).pack(side="left")
 
-        emp_info = f"Employer: {job['employer_name']}  •  📍 {job['locality']}"
-        ctk.CTkLabel(mid_row, text=emp_info, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        # Employer details
+        emp_info = f"Employer: {job['employer_name']}  •  District: {job.get('district', 'Kerala')}"
+        ctk.CTkLabel(mid_row, text=emp_info, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(6, 0))
 
-        timing_info = f"📅 Date: {job['job_date']}  |  🕒 Shift: {job['start_time']} - {job['end_time']}"
-        ctk.CTkLabel(mid_row, text=timing_info, font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(2, 0))
-
-        # Bottom row: Payment and Apply Button
+        # Bottom row: Action Buttons
         bot_row = ctk.CTkFrame(content, fg_color="transparent")
-        bot_row.pack(fill="x", pady=(6, 0))
+        bot_row.pack(fill="x", pady=(4, 0))
 
-        pay_lbl = ctk.CTkLabel(
-            bot_row,
-            text=f"₹{job['payment']:.0f}",
-            font=("Segoe UI", 18, "bold"),
-            text_color=COLOR_SUCCESS,
-        )
-        pay_lbl.pack(side="left")
-
-        pay_sub = ctk.CTkLabel(bot_row, text=" / shift", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT)
-        pay_sub.pack(side="left", padx=(2, 0), pady=(4, 0))
-
-        # Action Button Handling
         if applied_status:
-            # Already applied
             status_colors = {
-                "pending": COLOR_WARNING,
-                "accepted": COLOR_SUCCESS,
-                "rejected": COLOR_DANGER,
-                "completed": "#7c3aed",
+                "pending": (COLOR_WARNING, "#ffffff"),
+                "accepted": (COLOR_SUCCESS, "#ffffff"),
+                "rejected": (COLOR_DANGER, "#ffffff"),
+                "completed": ("#7c3aed", "#ffffff"),
             }
-            btn_text = f"Applied ({applied_status.capitalize()})"
+            bg_col, fg_col = status_colors.get(applied_status, (COLOR_SECONDARY, "#ffffff"))
+            btn_text = f"✓ Applied ({applied_status.capitalize()})"
             applied_btn = ctk.CTkButton(
                 bot_row,
                 text=btn_text,
                 font=FONT_SMALL_BOLD,
-                width=140,
+                width=150,
                 height=34,
-                fg_color=status_colors.get(applied_status, COLOR_SECONDARY),
+                fg_color=bg_col,
+                text_color=fg_col,
+                corner_radius=8,
                 state="disabled",
             )
             applied_btn.pack(side="right")
         elif is_suspended:
             susp_btn = ctk.CTkButton(
                 bot_row,
-                text="Suspended (Apply Disabled)",
+                text="Account Suspended",
                 font=FONT_SMALL_BOLD,
-                width=180,
+                width=160,
                 height=34,
                 fg_color=COLOR_DANGER,
-                hover_color=COLOR_DANGER,
+                corner_radius=8,
                 state="disabled",
             )
             susp_btn.pack(side="right")
         else:
             apply_btn = ctk.CTkButton(
                 bot_row,
-                text="Apply Now",
+                text="Quick Apply",
                 font=FONT_BODY_BOLD,
                 width=130,
                 height=34,
                 fg_color=COLOR_PRIMARY,
                 hover_color=COLOR_PRIMARY_HOVER,
+                corner_radius=8,
                 command=lambda jid=job["job_id"], jtitle=job["title"]: self._handle_apply(jid, jtitle),
             )
             apply_btn.pack(side="right")
@@ -358,7 +434,7 @@ class WorkerView(BaseView):
             database.apply_for_job(job_id=job_id, worker_id=user["user_id"])
             self.show_alert(
                 title="Application Sent",
-                message=f"You have successfully applied for '{job_title}'. Track status in 'My Applications'.",
+                message=f"You have successfully applied for '{job_title}'. The employer has been notified.",
             )
             self.refresh_job_feed()
             self.refresh_applications()
@@ -375,11 +451,11 @@ class WorkerView(BaseView):
 
         # Top Bar
         bar = ctk.CTkFrame(tab, fg_color="transparent")
-        bar.pack(fill="x", padx=8, pady=(8, 10))
+        bar.pack(fill="x", padx=8, pady=(6, 10))
 
         ctk.CTkLabel(
             bar,
-            text="Track your active and past job applications.",
+            text="Track and manage all your active and past job applications.",
             font=FONT_BODY,
             text_color=COLOR_MUTED_TEXT,
         ).pack(side="left")
@@ -390,13 +466,16 @@ class WorkerView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_SECONDARY,
-            hover_color=COLOR_SECONDARY_HOVER,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_HOVER,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            corner_radius=8,
             command=self.refresh_applications,
         ).pack(side="right")
 
         self.apps_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
-        self.apps_scroll.pack(fill="both", expand=True, padx=4, pady=4)
+        self.apps_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_applications()
 
@@ -412,14 +491,20 @@ class WorkerView(BaseView):
         applications = database.get_worker_applications(user["user_id"])
 
         if not applications:
-            empty = ctk.CTkFrame(self.apps_scroll, fg_color=COLOR_CARD, corner_radius=12)
-            empty.pack(fill="x", padx=16, pady=24)
+            empty = ctk.CTkFrame(
+                self.apps_scroll,
+                fg_color=COLOR_CARD,
+                corner_radius=14,
+                border_width=1,
+                border_color=COLOR_BORDER,
+            )
+            empty.pack(fill="x", padx=16, pady=32)
             ctk.CTkLabel(
                 empty,
-                text="You have not applied for any jobs yet.\nBrowse open positions in 'Browse Jobs'!",
+                text="You have not applied for any jobs yet.\nBrowse open positions in 'Browse Shifts' to find nearby work!",
                 font=FONT_BODY,
                 text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=24)
+            ).pack(pady=32)
             return
 
         for app_row in applications:
@@ -433,7 +518,7 @@ class WorkerView(BaseView):
             border_width=1,
             border_color=COLOR_BORDER,
         )
-        card.pack(fill="x", padx=8, pady=6)
+        card.pack(fill="x", padx=6, pady=6)
 
         content = ctk.CTkFrame(card, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=16, pady=12)
@@ -446,24 +531,26 @@ class WorkerView(BaseView):
 
         status = app_row["status"]
         status_colors = {
-            "pending": COLOR_WARNING,
-            "accepted": COLOR_SUCCESS,
-            "rejected": COLOR_DANGER,
-            "completed": "#7c3aed",
+            "pending": (COLOR_WARNING, "#ffffff"),
+            "accepted": (COLOR_SUCCESS, "#ffffff"),
+            "rejected": (COLOR_DANGER, "#ffffff"),
+            "completed": ("#7c3aed", "#ffffff"),
         }
+        bg_col, fg_col = status_colors.get(status, (COLOR_SECONDARY, "#ffffff"))
+
         badge = ctk.CTkLabel(
             top_row,
             text=f" {status.upper()} ",
             font=FONT_BADGE,
-            fg_color=status_colors.get(status, COLOR_SECONDARY),
-            text_color="#ffffff",
+            fg_color=bg_col,
+            text_color=fg_col,
             corner_radius=6,
         )
         badge.pack(side="right")
 
-        # Details
+        # Details row
         info_row = ctk.CTkFrame(content, fg_color="transparent")
-        info_row.pack(fill="x", pady=(6, 4))
+        info_row.pack(fill="x", pady=(8, 4))
 
         emp_contact = f"Employer: {app_row['employer_name']}"
         if status in ("accepted", "completed"):
@@ -472,15 +559,15 @@ class WorkerView(BaseView):
         ctk.CTkLabel(info_row, text=emp_contact, font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
 
         timing = f"📅 {app_row['job_date']}  |  🕒 {app_row['start_time']} - {app_row['end_time']}  |  📍 {app_row['job_locality']}"
-        ctk.CTkLabel(info_row, text=timing, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(info_row, text=timing, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(3, 0))
 
-        # Bottom row: Payment and Dispute Action Button
+        # Bottom row: Agreed Pay and Wage Dispute Action
         bot_row = ctk.CTkFrame(content, fg_color="transparent")
-        bot_row.pack(fill="x", pady=(6, 0))
+        bot_row.pack(fill="x", pady=(8, 0))
 
         ctk.CTkLabel(
             bot_row,
-            text=f"Agreed Payment: ₹{app_row['payment']:.0f}",
+            text=f"Agreed Shift Pay: ₹{app_row['payment']:.0f}",
             font=FONT_BODY_BOLD,
             text_color=COLOR_SUCCESS,
         ).pack(side="left")
@@ -493,14 +580,17 @@ class WorkerView(BaseView):
                 font=FONT_SMALL_BOLD,
                 width=160,
                 height=32,
-                fg_color=COLOR_DANGER,
-                hover_color=COLOR_DANGER_HOVER,
+                fg_color=COLOR_CARD_ALT,
+                hover_color=COLOR_DANGER,
+                border_width=1,
+                border_color=COLOR_BORDER,
+                corner_radius=8,
                 command=lambda: self._open_dispute_modal(app_row),
             )
             dispute_btn.pack(side="right")
 
     # ==========================================================================
-    # TAB 3: DISPUTES & STRIKES
+    # TAB 3: ACCOUNT STANDING & REVIEWS
     # ==========================================================================
     def _build_disputes_tab(self) -> None:
         tab = self.tab_disputes
@@ -511,7 +601,7 @@ class WorkerView(BaseView):
         self.refresh_disputes_tab()
 
     def refresh_disputes_tab(self) -> None:
-        """Refreshes worker strikes summary and history of lodged wage complaints."""
+        """Refreshes worker rating, strikes summary, and employer reviews."""
         for widget in self.disputes_scroll.winfo_children():
             widget.destroy()
 
@@ -521,51 +611,167 @@ class WorkerView(BaseView):
 
         worker_id = user["user_id"]
 
-        # Fetch strikes for this worker
+        # Fetch strikes and rating metrics for this worker
         strikes = database.get_worker_strikes(worker_id)
         active_strikes = [s for s in strikes if s["is_active"] == 1]
         active_count = len(active_strikes)
+        rating_data = database.get_worker_rating(worker_id)
 
-        # Overview Banner
-        banner = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD, corner_radius=12, border_width=1, border_color=COLOR_BORDER)
-        banner.pack(fill="x", padx=8, pady=(8, 12))
+        # ======================================================================
+        # KPI METRIC CARDS RIBBON
+        # ======================================================================
+        kpi_row = ctk.CTkFrame(self.disputes_scroll, fg_color="transparent")
+        kpi_row.pack(fill="x", padx=6, pady=(6, 12))
 
-        b_content = ctk.CTkFrame(banner, fg_color="transparent")
-        b_content.pack(fill="x", padx=16, pady=14)
+        # KPI 1: Rating Summary Card
+        card_rate = ctk.CTkFrame(
+            kpi_row,
+            fg_color=COLOR_CARD,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card_rate.pack(side="left", fill="both", expand=True, padx=(0, 6))
 
-        ctk.CTkLabel(b_content, text="Account Standing & Strike Record", font=FONT_SECTION, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        cr_inner = ctk.CTkFrame(card_rate, fg_color="transparent")
+        cr_inner.pack(padx=16, pady=14)
 
-        status_text = f"Active Strikes: {active_count} / 3"
-        status_color = COLOR_SUCCESS if active_count == 0 else (COLOR_WARNING if active_count < 3 else COLOR_DANGER)
-        ctk.CTkLabel(b_content, text=status_text, font=("Segoe UI", 16, "bold"), text_color=status_color).pack(anchor="w", pady=(4, 2))
+        ctk.CTkLabel(cr_inner, text="COMMUNITY RATING", font=FONT_BADGE, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        if rating_data.review_count > 0 and rating_data.avg_rating is not None:
+            r_str = f"★ {rating_data.avg_rating:.1f}"
+            r_sub = f"Based on {rating_data.review_count} verified {'review' if rating_data.review_count == 1 else 'reviews'}"
+            r_col = "#fbbf24"
+        else:
+            r_str = "★ New"
+            r_sub = "No reviews received yet"
+            r_col = "#38bdf8"
 
-        rule_note = "Rule: Accumulating 3 active strikes for verified employer no-shows automatically suspends your account."
-        ctk.CTkLabel(b_content, text=rule_note, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        ctk.CTkLabel(cr_inner, text=r_str, font=("Segoe UI", 26, "bold"), text_color=r_col).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(cr_inner, text=r_sub, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+
+        # KPI 2: Strikes Status Card
+        card_strike = ctk.CTkFrame(
+            kpi_row,
+            fg_color=COLOR_CARD,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card_strike.pack(side="left", fill="both", expand=True, padx=6)
+
+        cs_inner = ctk.CTkFrame(card_strike, fg_color="transparent")
+        cs_inner.pack(padx=16, pady=14)
+
+        ctk.CTkLabel(cs_inner, text="ATTENDANCE STRIKES", font=FONT_BADGE, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        s_col = COLOR_SUCCESS if active_count == 0 else (COLOR_WARNING if active_count < 3 else COLOR_DANGER)
+        ctk.CTkLabel(cs_inner, text=f"{active_count} / 3 Strikes", font=("Segoe UI", 26, "bold"), text_color=s_col).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(cs_inner, text="3 strikes result in automatic suspension", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+
+        # KPI 3: Account Standing Card
+        card_stand = ctk.CTkFrame(
+            kpi_row,
+            fg_color=COLOR_CARD,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card_stand.pack(side="left", fill="both", expand=True, padx=(6, 0))
+
+        cst_inner = ctk.CTkFrame(card_stand, fg_color="transparent")
+        cst_inner.pack(padx=16, pady=14)
+
+        ctk.CTkLabel(cst_inner, text="ACCOUNT STATUS", font=FONT_BADGE, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        is_susp = user.get("is_suspended", 0) == 1
+        st_txt = "SUSPENDED" if is_susp else "IN GOOD STANDING"
+        st_col = COLOR_DANGER if is_susp else COLOR_SUCCESS
+        ctk.CTkLabel(cst_inner, text=st_txt, font=("Segoe UI", 20, "bold"), text_color=st_col).pack(anchor="w", pady=(4, 0))
+        ctk.CTkLabel(cst_inner, text="Verified bilateral protections active", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
 
         # Strikes List
         if active_strikes:
-            ctk.CTkLabel(self.disputes_scroll, text="Active Strikes Issued:", font=FONT_BODY_BOLD, text_color=COLOR_DANGER).pack(anchor="w", padx=12, pady=(10, 4))
+            ctk.CTkLabel(self.disputes_scroll, text="Active Strikes on Record:", font=FONT_BODY_BOLD, text_color=COLOR_DANGER).pack(anchor="w", padx=10, pady=(10, 4))
             for st in active_strikes:
-                s_card = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD, corner_radius=8, border_width=1, border_color=COLOR_DANGER)
-                s_card.pack(fill="x", padx=8, pady=4)
+                s_card = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD, corner_radius=10, border_width=1, border_color=COLOR_DANGER)
+                s_card.pack(fill="x", padx=6, pady=4)
                 s_box = ctk.CTkFrame(s_card, fg_color="transparent")
-                s_box.pack(fill="x", padx=12, pady=10)
-                ctk.CTkLabel(s_box, text=f"Strike #{st['strike_id']} — Job: {st['job_title']}", font=FONT_BODY_BOLD).pack(anchor="w")
-                ctk.CTkLabel(s_box, text=f"Reason: {st['reason']}  |  Issued: {st['issued_at']}", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+                s_box.pack(fill="x", padx=14, pady=10)
+                ctk.CTkLabel(s_box, text=f"Strike #{st['strike_id']} — Job: {st['job_title']}", font=FONT_BODY_BOLD, text_color=COLOR_DANGER).pack(anchor="w")
+                ctk.CTkLabel(s_box, text=f"Reason: {st['reason']}  •  Issued: {st['issued_at']}", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
 
-        # Lodged Complaints Section
+        # ======================================================================
+        # EMPLOYER REVIEWS & RATINGS RECEIVED
+        # ======================================================================
+        reviews = database.get_worker_reviews(worker_id)
+        ctk.CTkLabel(
+            self.disputes_scroll,
+            text=f"Employer Feedback & Reviews ({len(reviews)}):",
+            font=FONT_SECTION,
+            text_color=COLOR_TITLE_TEXT,
+        ).pack(anchor="w", padx=10, pady=(16, 6))
+
+        if not reviews:
+            no_rev_frame = ctk.CTkFrame(
+                self.disputes_scroll,
+                fg_color=COLOR_CARD,
+                corner_radius=12,
+                border_width=1,
+                border_color=COLOR_BORDER,
+            )
+            no_rev_frame.pack(fill="x", padx=6, pady=4)
+            ctk.CTkLabel(
+                no_rev_frame,
+                text="No performance reviews received yet.\nComplete accepted shifts to earn 5-star ratings from local employers.",
+                font=FONT_BODY,
+                text_color=COLOR_MUTED_TEXT,
+            ).pack(pady=20)
+        else:
+            for r in reviews:
+                r_card = ctk.CTkFrame(
+                    self.disputes_scroll,
+                    fg_color=COLOR_CARD,
+                    corner_radius=10,
+                    border_width=1,
+                    border_color=COLOR_BORDER,
+                )
+                r_card.pack(fill="x", padx=6, pady=4)
+
+                r_box = ctk.CTkFrame(r_card, fg_color="transparent")
+                r_box.pack(fill="x", padx=14, pady=12)
+
+                top_r = ctk.CTkFrame(r_box, fg_color="transparent")
+                top_r.pack(fill="x")
+
+                star_stars = "★" * r["rating"] + "☆" * (5 - r["rating"])
+                ctk.CTkLabel(top_r, text=f"{star_stars} ({r['rating']}/5)", font=FONT_BODY_BOLD, text_color="#fbbf24").pack(side="left")
+                ctk.CTkLabel(top_r, text=f"Employer: {r['employer_name']}", font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(side="left", padx=(12, 0))
+                ctk.CTkLabel(top_r, text=f"{r['created_at']}", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(side="right")
+
+                job_info = f"Shift: {r['job_title']}"
+                if r.get("comment"):
+                    job_info += f"  •  \"{r['comment']}\""
+                ctk.CTkLabel(r_box, text=job_info, font=FONT_SMALL, text_color=COLOR_BODY_TEXT, wraplength=700, justify="left").pack(anchor="w", pady=(6, 0))
+
+        # ======================================================================
+        # WAGE-THEFT DISPUTES SECTION
+        # ======================================================================
         complaints = database.get_complaints_by_user(worker_id, as_complainant=True)
 
         ctk.CTkLabel(
             self.disputes_scroll,
-            text="Wage-Theft Disputes Lodged by You:",
+            text=f"Wage Disputes Lodged by You ({len(complaints)}):",
             font=FONT_SECTION,
             text_color=COLOR_TITLE_TEXT,
-        ).pack(anchor="w", padx=12, pady=(16, 6))
+        ).pack(anchor="w", padx=10, pady=(20, 6))
 
         if not complaints:
-            empty = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD, corner_radius=8)
-            empty.pack(fill="x", padx=8, pady=4)
+            empty = ctk.CTkFrame(
+                self.disputes_scroll,
+                fg_color=COLOR_CARD,
+                corner_radius=12,
+                border_width=1,
+                border_color=COLOR_BORDER,
+            )
+            empty.pack(fill="x", padx=6, pady=4)
             ctk.CTkLabel(
                 empty,
                 text="No wage disputes reported. You can lodge a non-payment report from 'My Applications'.",
@@ -577,16 +783,22 @@ class WorkerView(BaseView):
                 self._render_complaint_card(c)
 
     def _render_complaint_card(self, c: Dict[str, Any]) -> None:
-        card = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD, corner_radius=10, border_width=1, border_color=COLOR_BORDER)
-        card.pack(fill="x", padx=8, pady=4)
+        card = ctk.CTkFrame(
+            self.disputes_scroll,
+            fg_color=COLOR_CARD,
+            corner_radius=10,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card.pack(fill="x", padx=6, pady=4)
 
         box = ctk.CTkFrame(card, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=14, pady=10)
+        box.pack(fill="both", expand=True, padx=14, pady=12)
 
         top = ctk.CTkFrame(box, fg_color="transparent")
         top.pack(fill="x")
 
-        ctk.CTkLabel(top, text=f"Complaint #{c['complaint_id']} — {c['job_title']}", font=FONT_BODY_BOLD).pack(side="left")
+        ctk.CTkLabel(top, text=f"Complaint #{c['complaint_id']} — {c['job_title']}", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(side="left")
 
         status_colors = {
             "submitted": COLOR_WARNING,
@@ -609,12 +821,13 @@ class WorkerView(BaseView):
             text=f"Employer: {c['other_party_name']}  |  Agreed Pay: ₹{c['agreed_payment']:.0f}  |  Submitted: {c['created_at']}",
             font=FONT_SMALL,
             text_color=COLOR_MUTED_TEXT,
-        ).pack(anchor="w", pady=(2, 2))
+        ).pack(anchor="w", pady=(4, 2))
 
         ctk.CTkLabel(
             box,
             text=f"Details: {c['details']}",
             font=FONT_SMALL,
+            text_color=COLOR_BODY_TEXT,
             wraplength=700,
             justify="left",
         ).pack(anchor="w")
@@ -632,35 +845,52 @@ class WorkerView(BaseView):
     # ==========================================================================
     def _open_dispute_modal(self, app_row: Dict[str, Any]) -> None:
         """Opens modal dialog for reporting wage non-payment."""
-        modal = self.show_modal(title="Report Non-Payment", width=480, height=440)
+        modal = self.show_modal(title="Report Wage Non-Payment", width=500, height=460)
 
-        frame = ctk.CTkFrame(modal, fg_color=COLOR_CARD, corner_radius=12)
-        frame.pack(fill="both", expand=True, padx=16, pady=16)
+        card = ctk.CTkFrame(modal, fg_color=COLOR_CARD, corner_radius=14, border_width=1, border_color=COLOR_BORDER)
+        card.pack(fill="both", expand=True, padx=16, pady=16)
 
-        ctk.CTkLabel(frame, text="Lodge Wage-Theft Complaint", font=FONT_SECTION).pack(anchor="w", pady=(4, 2))
+        # Bottom buttons pinned
+        btn_box = ctk.CTkFrame(card, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", pady=(12, 0))
+
+        content = ctk.CTkFrame(card, fg_color="transparent")
+        content.pack(side="top", fill="both", expand=True)
+
+        ctk.CTkLabel(content, text="Lodge Wage-Theft Complaint", font=FONT_SECTION, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(2, 2))
         ctk.CTkLabel(
-            frame,
+            content,
             text="Admins will investigate. Verified non-payment blacklists the employer.",
             font=FONT_SMALL,
             text_color=COLOR_MUTED_TEXT,
         ).pack(anchor="w", pady=(0, 12))
 
         # Job Summary info
-        info_frame = ctk.CTkFrame(frame, fg_color="transparent")
+        info_frame = ctk.CTkFrame(content, fg_color=COLOR_CARD_ALT, corner_radius=8, border_width=1, border_color=COLOR_BORDER)
         info_frame.pack(fill="x", pady=(0, 10))
 
-        ctk.CTkLabel(info_frame, text=f"Job: {app_row['job_title']}", font=FONT_BODY_BOLD).pack(anchor="w")
-        ctk.CTkLabel(info_frame, text=f"Employer: {app_row['employer_name']}", font=FONT_SMALL).pack(anchor="w")
+        in_box = ctk.CTkFrame(info_frame, fg_color="transparent")
+        in_box.pack(fill="x", padx=12, pady=10)
+
+        ctk.CTkLabel(in_box, text=f"Job: {app_row['job_title']}", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        ctk.CTkLabel(in_box, text=f"Employer: {app_row['employer_name']}", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         ctk.CTkLabel(
-            info_frame,
-            text=f"Agreed Payment: ₹{app_row['payment']:.0f}",
+            in_box,
+            text=f"Agreed Shift Pay: ₹{app_row['payment']:.0f}",
             font=FONT_BODY_BOLD,
             text_color=COLOR_SUCCESS,
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(2, 0))
 
-        ctk.CTkLabel(frame, text="Incident Details / Statement", font=FONT_BODY_BOLD).pack(anchor="w", pady=(6, 2))
-        details_box = ctk.CTkTextbox(frame, height=120, font=FONT_BODY)
-        details_box.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(content, text="Incident Statement", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(6, 2))
+        details_box = ctk.CTkTextbox(
+            content,
+            height=100,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color=COLOR_BORDER,
+            corner_radius=8,
+        )
+        details_box.pack(fill="x", pady=(0, 8))
         details_box.insert("1.0", "Completed shift on scheduled date but employer refused payment without cause.")
 
         def submit_complaint() -> None:
@@ -688,19 +918,18 @@ class WorkerView(BaseView):
                     message="Your wage-theft complaint has been lodged and sent to the administrator queue.",
                 )
                 self.refresh_disputes_tab()
-                self.tabview.set("  Disputes & Strikes  ")
+                self.tabview.set("  Account Standing & Reviews  ")
             except ValueError as e:
                 self.show_alert("Submission Failed", str(e), is_error=True)
-
-        btn_box = ctk.CTkFrame(frame, fg_color="transparent")
-        btn_box.pack(fill="x", pady=(4, 0))
 
         ctk.CTkButton(
             btn_box,
             text="Cancel",
             font=FONT_BODY_BOLD,
+            height=38,
             fg_color=COLOR_SECONDARY,
             hover_color=COLOR_SECONDARY_HOVER,
+            corner_radius=8,
             command=modal.destroy,
         ).pack(side="left", expand=True, fill="x", padx=(0, 6))
 
@@ -708,7 +937,14 @@ class WorkerView(BaseView):
             btn_box,
             text="Submit Dispute",
             font=FONT_BODY_BOLD,
+            height=38,
             fg_color=COLOR_DANGER,
             hover_color=COLOR_DANGER_HOVER,
+            corner_radius=8,
             command=submit_complaint,
         ).pack(side="right", expand=True, fill="x", padx=(6, 0))
+
+
+if __name__ == "__main__":
+    from main import main
+    main()

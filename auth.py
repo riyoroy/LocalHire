@@ -3,9 +3,15 @@ Authentication and Session Management Module for Local Hire.
 Implements zero-dependency SHA-256 password hashing with salt and centralized session tracking.
 """
 
+import os
+import sys
 import hashlib
 import secrets
 from typing import Any, Dict, Optional, Tuple
+
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 import database
 
