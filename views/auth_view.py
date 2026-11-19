@@ -1,12 +1,12 @@
 """
 Authentication View for Local Hire.
-Features a clean, centered, single-column minimalist authentication card,
-Kerala locality selectors, and one-click low-profile demo credentials.
+Features a zero-stutter instant-switch card architecture using stacked grid frames,
+minimalist single-column presentation, and one-click demo credentials.
 """
 
 import os
 import sys
-from typing import Any, Optional
+from typing import Any
 import customtkinter as ctk
 
 # Ensure project root directory is on sys.path so direct file execution works
@@ -19,16 +19,10 @@ from views.base_view import (
     BaseView,
     COLOR_SUCCESS,
     COLOR_DANGER,
-    COLOR_TITLE_TEXT,
-    COLOR_BODY_TEXT,
     COLOR_MUTED_TEXT,
-    FONT_SECTION,
-    FONT_CARD_TITLE,
     FONT_BODY,
-    FONT_BODY_BOLD,
     FONT_SMALL,
     FONT_SMALL_BOLD,
-    FONT_BADGE,
 )
 
 
@@ -40,13 +34,13 @@ class _TabviewCompat:
 
     def set(self, tab_name: str) -> None:
         if "Register" in tab_name or "Create" in tab_name:
-            self.auth_view.switch_mode("Create Account")
+            self.auth_view.show_signup()
         else:
-            self.auth_view.switch_mode("Sign In")
+            self.auth_view.show_signin()
 
 
 class AuthView(BaseView):
-    """Clean, centered, single-column minimalist authentication interface."""
+    """Clean, centered, zero-stutter authentication interface using pre-built stacked frames."""
 
     def __init__(self, master: Any, app: Any, **kwargs: Any) -> None:
         super().__init__(master, app, **kwargs)
@@ -58,29 +52,87 @@ class AuthView(BaseView):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        """Constructs a centered, minimalist authentication card."""
-        # Outer container filling the canvas with deep obsidian background
+        """Constructs a fixed-dimension card containing pre-built, stacked Sign In and Sign Up frames."""
+        # Deep obsidian canvas background
         self.wrapper = ctk.CTkFrame(self, fg_color="#0b0f19")
         self.wrapper.pack(fill="both", expand=True)
 
-        # Centered Sleek Auth Card (width=420, corner_radius=16, fg_color="#111827", border_color="#1e293b")
+        # Centered Fixed-Dimension Auth Card (420x540)
         self.card = ctk.CTkFrame(
             self.wrapper,
             width=420,
+            height=540,
             corner_radius=16,
             fg_color="#111827",
             border_width=1,
             border_color="#1e293b",
         )
         self.card.place(relx=0.5, rely=0.5, anchor="center")
+        self.card.pack_propagate(False)
+        self.card.grid_propagate(False)
 
-        # Inner padding frame
-        self.inner = ctk.CTkFrame(self.card, fg_color="transparent")
-        self.inner.pack(padx=28, pady=26, fill="both", expand=True)
+        # Stacked grid cell (0, 0) for instantaneous zero-stutter raising
+        self.card.grid_rowconfigure(0, weight=1)
+        self.card.grid_columnconfigure(0, weight=1)
 
-        # Rounded Icon Badge (44x44, corner_radius=10, fg_color="#162032", border_color="#1e293b")
-        icon_badge = ctk.CTkFrame(
-            self.inner,
+        self.signin_frame = ctk.CTkFrame(self.card, fg_color="transparent")
+        self.signup_frame = ctk.CTkFrame(self.card, fg_color="transparent")
+
+        self.signin_frame.grid(row=0, column=0, sticky="nsew")
+        self.signup_frame.grid(row=0, column=0, sticky="nsew")
+
+        # Pre-build both views
+        self._build_signin_view()
+        self._build_signup_view()
+
+        # Display Sign In view by default
+        self.show_signin()
+
+    # ==========================================================================
+    # INSTANTANEOUS FRAME SWITCHING (Zero Stutter / Zero Flicker)
+    # ==========================================================================
+    def show_signin(self) -> None:
+        """Instantly raises the Sign In frame to top with zero layout recalculation."""
+        self.signin_frame.tkraise()
+        if hasattr(self, "signin_seg"):
+            self.signin_seg.set("Sign In")
+        if hasattr(self, "signup_seg"):
+            self.signup_seg.set("Sign In")
+        self.login_msg_lbl.configure(text="")
+
+    def show_signup(self) -> None:
+        """Instantly raises the Create Account frame to top with zero layout recalculation."""
+        self.signup_frame.tkraise()
+        if hasattr(self, "signin_seg"):
+            self.signin_seg.set("Create Account")
+        if hasattr(self, "signup_seg"):
+            self.signup_seg.set("Create Account")
+        self.reg_msg_lbl.configure(text="")
+
+    def _on_segment_click(self, choice: str) -> None:
+        """Synchronizes segmented button toggles with frame raise."""
+        if choice == "Create Account":
+            self.show_signup()
+        else:
+            self.show_signin()
+
+    def switch_mode(self, mode: str) -> None:
+        """Compatibility wrapper for switching modes."""
+        if mode == "Create Account":
+            self.show_signup()
+        else:
+            self.show_signin()
+
+    # ==========================================================================
+    # 1. SIGN IN VIEW (Minimalist, Compact)
+    # ==========================================================================
+    def _build_signin_view(self) -> None:
+        pad = ctk.CTkFrame(self.signin_frame, fg_color="transparent")
+        pad.pack(fill="both", expand=True, padx=28, pady=22)
+
+        # Top Rounded Icon Badge (44x44)
+        badge = ctk.CTkFrame(
+            pad,
             width=44,
             height=44,
             corner_radius=10,
@@ -88,99 +140,58 @@ class AuthView(BaseView):
             border_width=1,
             border_color="#1e293b",
         )
-        icon_badge.pack(anchor="center", pady=(0, 10))
-        icon_badge.pack_propagate(False)
+        badge.pack(anchor="center", pady=(4, 8))
+        badge.pack_propagate(False)
 
-        badge_lbl = ctk.CTkLabel(
-            icon_badge,
+        ctk.CTkLabel(
+            badge,
             text="✦",
             font=("Segoe UI", 18, "bold"),
             text_color="#38bdf8",
-        )
-        badge_lbl.place(relx=0.5, rely=0.5, anchor="center")
+        ).place(relx=0.5, rely=0.5, anchor="center")
 
-        # Bold Centered Heading
-        self.heading_lbl = ctk.CTkLabel(
-            self.inner,
+        # Heading & Subtitle
+        ctk.CTkLabel(
+            pad,
             text="Welcome back",
             font=("Segoe UI", 20, "bold"),
             text_color="#f9fafb",
-        )
-        self.heading_lbl.pack(anchor="center")
+        ).pack(anchor="center")
 
-        # Muted Subtitle
-        self.subtitle_lbl = ctk.CTkLabel(
-            self.inner,
+        ctk.CTkLabel(
+            pad,
             text="Sign in to access Local Hire",
             font=("Segoe UI", 12),
             text_color="#94a3b8",
-        )
-        self.subtitle_lbl.pack(anchor="center", pady=(3, 14))
+        ).pack(anchor="center", pady=(2, 10))
 
-        # Compact Centered Segmented Toggle between Sign In and Create Account
-        self.mode_var = ctk.StringVar(value="Sign In")
-        self.mode_seg = ctk.CTkSegmentedButton(
-            self.inner,
+        # Compact Segmented Button Toggle
+        self.signin_seg = ctk.CTkSegmentedButton(
+            pad,
             values=["Sign In", "Create Account"],
-            variable=self.mode_var,
-            command=self._on_mode_change,
+            command=self._on_segment_click,
             font=("Segoe UI", 12, "bold"),
             selected_color="#2563eb",
             selected_hover_color="#1d4ed8",
             unselected_color="#0b0f19",
             unselected_hover_color="#1e293b",
             corner_radius=8,
-            height=36,
+            height=34,
         )
-        self.mode_seg.pack(fill="x", pady=(0, 12))
+        self.signin_seg.pack(fill="x", pady=(0, 12))
 
-        # Sub-frames for Login and Register
-        self.login_frame = ctk.CTkFrame(self.inner, fg_color="transparent")
-        self.register_frame = ctk.CTkFrame(self.inner, fg_color="transparent")
-
-        self._build_login_form()
-        self._build_register_form()
-
-        # Initial display
-        self.switch_mode("Sign In")
-
-    def _on_mode_change(self, mode: str) -> None:
-        self.switch_mode(mode)
-
-    def switch_mode(self, mode: str) -> None:
-        """Toggles cleanly between Sign In and Create Account views."""
-        self.mode_var.set(mode)
-        if mode == "Sign In":
-            self.register_frame.pack_forget()
-            self.login_frame.pack(fill="x")
-            self.heading_lbl.configure(text="Welcome back")
-            self.subtitle_lbl.configure(text="Sign in to access Local Hire")
-            self.login_msg_lbl.configure(text="")
-        else:
-            self.login_frame.pack_forget()
-            self.register_frame.pack(fill="x")
-            self.heading_lbl.configure(text="Create an account")
-            self.subtitle_lbl.configure(text="Sign up for direct Kerala micro-employment")
-            self.reg_msg_lbl.configure(text="")
-
-    # ==========================================================================
-    # LOGIN FORM
-    # ==========================================================================
-    def _build_login_form(self) -> None:
-        container = self.login_frame
-
-        # Phone Number
+        # Phone Field
         ctk.CTkLabel(
-            container,
+            pad,
             text="Phone Number",
             font=FONT_SMALL_BOLD,
             text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(2, 3))
+        ).pack(anchor="w", pady=(0, 2))
 
         self.login_phone_entry = ctk.CTkEntry(
-            container,
+            pad,
             placeholder_text="e.g. 9876543210",
-            height=40,
+            height=38,
             font=FONT_BODY,
             fg_color="#0b0f19",
             border_color="#1e293b",
@@ -192,19 +203,19 @@ class AuthView(BaseView):
         self.login_phone_entry.pack(fill="x", pady=(0, 10))
         self.login_phone_entry.bind("<Return>", lambda _: self._handle_login())
 
-        # Password
+        # Password Field
         ctk.CTkLabel(
-            container,
+            pad,
             text="Password",
             font=FONT_SMALL_BOLD,
             text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 3))
+        ).pack(anchor="w", pady=(0, 2))
 
         self.login_pass_entry = ctk.CTkEntry(
-            container,
+            pad,
             placeholder_text="••••••••",
             show="*",
-            height=40,
+            height=38,
             font=FONT_BODY,
             fg_color="#0b0f19",
             border_color="#1e293b",
@@ -213,52 +224,43 @@ class AuthView(BaseView):
             text_color="#f8fafc",
             placeholder_text_color="#64748b",
         )
-        self.login_pass_entry.pack(fill="x", pady=(0, 4))
+        self.login_pass_entry.pack(fill="x", pady=(0, 2))
         self.login_pass_entry.bind("<Return>", lambda _: self._handle_login())
 
         # Status / Error Label
         self.login_msg_lbl = ctk.CTkLabel(
-            container,
+            pad,
             text="",
             font=FONT_SMALL_BOLD,
             text_color=COLOR_DANGER,
         )
-        self.login_msg_lbl.pack(pady=(2, 6))
+        self.login_msg_lbl.pack(pady=(2, 4))
 
-        # Full-width Bright Royal Blue CTA Button
+        # Full-Width Royal Blue Sign In Button
         self.btn_signin = ctk.CTkButton(
-            container,
+            pad,
             text="Sign In",
             font=("Segoe UI", 13, "bold"),
-            height=42,
+            height=40,
             fg_color="#2563eb",
             hover_color="#1d4ed8",
             corner_radius=8,
             command=self._handle_login,
         )
-        self.btn_signin.pack(fill="x", pady=(2, 14))
+        self.btn_signin.pack(fill="x", pady=(2, 10))
 
-        # Divider rule
-        rule = ctk.CTkFrame(container, height=1, fg_color="#1e293b")
-        rule.pack(fill="x", pady=(0, 10))
+        # Divider & Quick Demo Accounts
+        rule = ctk.CTkFrame(pad, height=1, fg_color="#1e293b")
+        rule.pack(fill="x", pady=(0, 8))
 
-        # Subtle Demo Account Bar & Footer
-        demo_header = ctk.CTkLabel(
-            container,
-            text="QUICK FILL DEMO ACCOUNTS",
-            font=("Segoe UI", 9, "bold"),
-            text_color="#64748b",
-        )
-        demo_header.pack(anchor="w", pady=(0, 6))
+        demo_row = ctk.CTkFrame(pad, fg_color="transparent")
+        demo_row.pack(fill="x", pady=(0, 8))
 
-        pills_box = ctk.CTkFrame(container, fg_color="transparent")
-        pills_box.pack(fill="x", pady=(0, 2))
-
-        admin_demo = ctk.CTkButton(
-            pills_box,
+        ctk.CTkButton(
+            demo_row,
             text="Admin",
             font=("Segoe UI", 11, "bold"),
-            height=30,
+            height=28,
             fg_color="#162032",
             hover_color="#1e293b",
             text_color="#c084fc",
@@ -266,14 +268,13 @@ class AuthView(BaseView):
             border_color="#1e293b",
             corner_radius=8,
             command=lambda: self._prefill_login("0000000000", "admin123"),
-        )
-        admin_demo.pack(side="left", expand=True, fill="x", padx=(0, 4))
+        ).pack(side="left", expand=True, fill="x", padx=(0, 3))
 
-        emp_demo = ctk.CTkButton(
-            pills_box,
+        ctk.CTkButton(
+            demo_row,
             text="Employer",
             font=("Segoe UI", 11, "bold"),
-            height=30,
+            height=28,
             fg_color="#162032",
             hover_color="#1e293b",
             text_color="#60a5fa",
@@ -281,14 +282,13 @@ class AuthView(BaseView):
             border_color="#1e293b",
             corner_radius=8,
             command=lambda: self._prefill_login("9876543210", "pass123"),
-        )
-        emp_demo.pack(side="left", expand=True, fill="x", padx=4)
+        ).pack(side="left", expand=True, fill="x", padx=3)
 
-        worker_demo = ctk.CTkButton(
-            pills_box,
+        ctk.CTkButton(
+            demo_row,
             text="Worker",
             font=("Segoe UI", 11, "bold"),
-            height=30,
+            height=28,
             fg_color="#162032",
             hover_color="#1e293b",
             text_color="#4ade80",
@@ -296,9 +296,286 @@ class AuthView(BaseView):
             border_color="#1e293b",
             corner_radius=8,
             command=lambda: self._prefill_login("9123456789", "pass123"),
-        )
-        worker_demo.pack(side="left", expand=True, fill="x", padx=(4, 0))
+        ).pack(side="left", expand=True, fill="x", padx=(3, 0))
 
+        # Clean Footer Clickable Link
+        ctk.CTkButton(
+            pad,
+            text="Don't have an account? Create Account",
+            font=("Segoe UI", 11),
+            text_color="#60a5fa",
+            hover_color="#162032",
+            fg_color="transparent",
+            height=24,
+            cursor="hand2",
+            command=self.show_signup,
+        ).pack(anchor="center")
+
+    # ==========================================================================
+    # 2. CREATE ACCOUNT VIEW (Ultra Compact 2-Column Inputs Fitting 540px)
+    # ==========================================================================
+    def _build_signup_view(self) -> None:
+        pad = ctk.CTkFrame(self.signup_frame, fg_color="transparent")
+        pad.pack(fill="both", expand=True, padx=28, pady=16)
+
+        # Top Badge (40x40)
+        badge = ctk.CTkFrame(
+            pad,
+            width=38,
+            height=38,
+            corner_radius=10,
+            fg_color="#162032",
+            border_width=1,
+            border_color="#1e293b",
+        )
+        badge.pack(anchor="center", pady=(0, 4))
+        badge.pack_propagate(False)
+
+        ctk.CTkLabel(
+            badge,
+            text="✦",
+            font=("Segoe UI", 16, "bold"),
+            text_color="#38bdf8",
+        ).place(relx=0.5, rely=0.5, anchor="center")
+
+        # Heading & Subtitle
+        ctk.CTkLabel(
+            pad,
+            text="Create an account",
+            font=("Segoe UI", 18, "bold"),
+            text_color="#f9fafb",
+        ).pack(anchor="center")
+
+        ctk.CTkLabel(
+            pad,
+            text="Sign up for direct Kerala micro-employment",
+            font=("Segoe UI", 11),
+            text_color="#94a3b8",
+        ).pack(anchor="center", pady=(1, 8))
+
+        # Compact Segmented Button Toggle
+        self.signup_seg = ctk.CTkSegmentedButton(
+            pad,
+            values=["Sign In", "Create Account"],
+            command=self._on_segment_click,
+            font=("Segoe UI", 12, "bold"),
+            selected_color="#2563eb",
+            selected_hover_color="#1d4ed8",
+            unselected_color="#0b0f19",
+            unselected_hover_color="#1e293b",
+            corner_radius=8,
+            height=32,
+        )
+        self.signup_seg.pack(fill="x", pady=(0, 8))
+
+        # Full Name
+        ctk.CTkLabel(
+            pad,
+            text="Full Name / Business Name",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        self.reg_name_entry = ctk.CTkEntry(
+            pad,
+            placeholder_text="e.g. Rahul Sharma or Metro Cafe",
+            height=32,
+            font=FONT_BODY,
+            fg_color="#0b0f19",
+            border_color="#1e293b",
+            border_width=1,
+            corner_radius=8,
+            text_color="#f8fafc",
+            placeholder_text_color="#64748b",
+        )
+        self.reg_name_entry.pack(fill="x", pady=(0, 6))
+
+        # Phone Number
+        ctk.CTkLabel(
+            pad,
+            text="Phone Number (10 digits)",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        self.reg_phone_entry = ctk.CTkEntry(
+            pad,
+            placeholder_text="e.g. 9845012345",
+            height=32,
+            font=FONT_BODY,
+            fg_color="#0b0f19",
+            border_color="#1e293b",
+            border_width=1,
+            corner_radius=8,
+            text_color="#f8fafc",
+            placeholder_text_color="#64748b",
+        )
+        self.reg_phone_entry.pack(fill="x", pady=(0, 6))
+
+        # Account Type Selector
+        ctk.CTkLabel(
+            pad,
+            text="Account Type",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        self.reg_role_var = ctk.StringVar(value="worker")
+        self.reg_role_seg = ctk.CTkSegmentedButton(
+            pad,
+            values=["worker", "employer"],
+            variable=self.reg_role_var,
+            font=FONT_SMALL_BOLD,
+            selected_color="#2563eb",
+            selected_hover_color="#1d4ed8",
+            unselected_color="#0b0f19",
+            unselected_hover_color="#1e293b",
+            corner_radius=8,
+            height=30,
+        )
+        self.reg_role_seg.pack(fill="x", pady=(0, 6))
+
+        # District and Locality 2-Column Row
+        geo_box = ctk.CTkFrame(pad, fg_color="transparent")
+        geo_box.pack(fill="x", pady=(0, 6))
+
+        dist_col = ctk.CTkFrame(geo_box, fg_color="transparent")
+        dist_col.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ctk.CTkLabel(
+            dist_col,
+            text="District",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        self.reg_district_menu = ctk.CTkOptionMenu(
+            dist_col,
+            values=DISTRICTS,
+            command=self._on_district_changed,
+            font=FONT_SMALL,
+            fg_color="#0b0f19",
+            button_color="#162032",
+            button_hover_color="#1e293b",
+            corner_radius=8,
+            height=32,
+        )
+        self.reg_district_menu.pack(fill="x")
+        self.reg_district_menu.set(DISTRICTS[0])
+
+        loc_col = ctk.CTkFrame(geo_box, fg_color="transparent")
+        loc_col.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ctk.CTkLabel(
+            loc_col,
+            text="Locality",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        initial_localities = LOCALITIES_BY_DISTRICT[DISTRICTS[0]]
+        self.reg_locality_menu = ctk.CTkOptionMenu(
+            loc_col,
+            values=initial_localities,
+            font=FONT_SMALL,
+            fg_color="#0b0f19",
+            button_color="#162032",
+            button_hover_color="#1e293b",
+            corner_radius=8,
+            height=32,
+        )
+        self.reg_locality_menu.pack(fill="x")
+        self.reg_locality_menu.set(initial_localities[0])
+
+        # Password and Confirm Password 2-Column Row
+        pwd_box = ctk.CTkFrame(pad, fg_color="transparent")
+        pwd_box.pack(fill="x", pady=(0, 2))
+
+        pass1_col = ctk.CTkFrame(pwd_box, fg_color="transparent")
+        pass1_col.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ctk.CTkLabel(
+            pass1_col,
+            text="Password (min 6)",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        self.reg_pass_entry = ctk.CTkEntry(
+            pass1_col,
+            placeholder_text="••••••••",
+            show="*",
+            height=32,
+            font=FONT_BODY,
+            fg_color="#0b0f19",
+            border_color="#1e293b",
+            border_width=1,
+            corner_radius=8,
+            text_color="#f8fafc",
+            placeholder_text_color="#64748b",
+        )
+        self.reg_pass_entry.pack(fill="x")
+
+        pass2_col = ctk.CTkFrame(pwd_box, fg_color="transparent")
+        pass2_col.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ctk.CTkLabel(
+            pass2_col,
+            text="Confirm Password",
+            font=FONT_SMALL_BOLD,
+            text_color="#cbd5e1",
+        ).pack(anchor="w", pady=(0, 1))
+
+        self.reg_pass_confirm_entry = ctk.CTkEntry(
+            pass2_col,
+            placeholder_text="••••••••",
+            show="*",
+            height=32,
+            font=FONT_BODY,
+            fg_color="#0b0f19",
+            border_color="#1e293b",
+            border_width=1,
+            corner_radius=8,
+            text_color="#f8fafc",
+            placeholder_text_color="#64748b",
+        )
+        self.reg_pass_confirm_entry.pack(fill="x")
+        self.reg_pass_confirm_entry.bind("<Return>", lambda _: self._handle_register())
+
+        # Status / Error Label
+        self.reg_msg_lbl = ctk.CTkLabel(
+            pad,
+            text="",
+            font=FONT_SMALL_BOLD,
+            text_color=COLOR_DANGER,
+        )
+        self.reg_msg_lbl.pack(pady=(1, 2))
+
+        # Primary Register Button
+        self.btn_register = ctk.CTkButton(
+            pad,
+            text="Create Account",
+            font=("Segoe UI", 13, "bold"),
+            height=38,
+            fg_color="#2563eb",
+            hover_color="#1d4ed8",
+            corner_radius=8,
+            command=self._handle_register,
+        )
+        self.btn_register.pack(fill="x", pady=(1, 6))
+
+        # Footer Link to Sign In
+        ctk.CTkButton(
+            pad,
+            text="Already have an account? Sign In",
+            font=("Segoe UI", 11),
+            text_color="#60a5fa",
+            hover_color="#162032",
+            fg_color="transparent",
+            height=24,
+            cursor="hand2",
+            command=self.show_signin,
+        ).pack(anchor="center")
+
+    # ==========================================================================
+    # AUTHENTICATION LOGIC & HANDLERS (Completely Intact)
+    # ==========================================================================
     def _prefill_login(self, phone: str, pwd: str) -> None:
         self.login_phone_entry.delete(0, "end")
         self.login_phone_entry.insert(0, phone)
@@ -316,200 +593,6 @@ class AuthView(BaseView):
             self.app.on_login_success()
         else:
             self.login_msg_lbl.configure(text=msg, text_color=COLOR_DANGER)
-
-    # ==========================================================================
-    # REGISTER FORM
-    # ==========================================================================
-    def _build_register_form(self) -> None:
-        container = self.register_frame
-
-        # Full Name
-        ctk.CTkLabel(
-            container,
-            text="Full Name / Business Name",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        self.reg_name_entry = ctk.CTkEntry(
-            container,
-            placeholder_text="e.g. Rahul Sharma or Metro Cafe",
-            height=36,
-            font=FONT_BODY,
-            fg_color="#0b0f19",
-            border_color="#1e293b",
-            border_width=1,
-            corner_radius=8,
-            text_color="#f8fafc",
-            placeholder_text_color="#64748b",
-        )
-        self.reg_name_entry.pack(fill="x", pady=(0, 6))
-
-        # Phone Number
-        ctk.CTkLabel(
-            container,
-            text="Phone Number (10 digits)",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        self.reg_phone_entry = ctk.CTkEntry(
-            container,
-            placeholder_text="e.g. 9845012345",
-            height=36,
-            font=FONT_BODY,
-            fg_color="#0b0f19",
-            border_color="#1e293b",
-            border_width=1,
-            corner_radius=8,
-            text_color="#f8fafc",
-            placeholder_text_color="#64748b",
-        )
-        self.reg_phone_entry.pack(fill="x", pady=(0, 6))
-
-        # Role Selector (Account Type)
-        ctk.CTkLabel(
-            container,
-            text="Account Type",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        self.reg_role_var = ctk.StringVar(value="worker")
-        self.reg_role_seg = ctk.CTkSegmentedButton(
-            container,
-            values=["worker", "employer"],
-            variable=self.reg_role_var,
-            font=FONT_SMALL_BOLD,
-            selected_color="#2563eb",
-            selected_hover_color="#1d4ed8",
-            unselected_color="#0b0f19",
-            unselected_hover_color="#1e293b",
-            corner_radius=8,
-            height=34,
-        )
-        self.reg_role_seg.pack(fill="x", pady=(0, 6))
-
-        # District and Locality Row
-        geo_box = ctk.CTkFrame(container, fg_color="transparent")
-        geo_box.pack(fill="x", pady=(0, 6))
-
-        # District
-        dist_frame = ctk.CTkFrame(geo_box, fg_color="transparent")
-        dist_frame.pack(side="left", fill="x", expand=True, padx=(0, 5))
-        ctk.CTkLabel(
-            dist_frame,
-            text="District",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        self.reg_district_menu = ctk.CTkOptionMenu(
-            dist_frame,
-            values=DISTRICTS,
-            command=self._on_district_changed,
-            font=FONT_SMALL,
-            fg_color="#0b0f19",
-            button_color="#162032",
-            button_hover_color="#1e293b",
-            corner_radius=8,
-            height=34,
-        )
-        self.reg_district_menu.pack(fill="x")
-        self.reg_district_menu.set(DISTRICTS[0])
-
-        # Locality
-        loc_frame = ctk.CTkFrame(geo_box, fg_color="transparent")
-        loc_frame.pack(side="left", fill="x", expand=True, padx=(5, 0))
-        ctk.CTkLabel(
-            loc_frame,
-            text="Locality",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        initial_localities = LOCALITIES_BY_DISTRICT[DISTRICTS[0]]
-        self.reg_locality_menu = ctk.CTkOptionMenu(
-            loc_frame,
-            values=initial_localities,
-            font=FONT_SMALL,
-            fg_color="#0b0f19",
-            button_color="#162032",
-            button_hover_color="#1e293b",
-            corner_radius=8,
-            height=34,
-        )
-        self.reg_locality_menu.pack(fill="x")
-        self.reg_locality_menu.set(initial_localities[0])
-
-        # Password
-        ctk.CTkLabel(
-            container,
-            text="Password (min 6 characters)",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        self.reg_pass_entry = ctk.CTkEntry(
-            container,
-            placeholder_text="••••••••",
-            show="*",
-            height=36,
-            font=FONT_BODY,
-            fg_color="#0b0f19",
-            border_color="#1e293b",
-            border_width=1,
-            corner_radius=8,
-            text_color="#f8fafc",
-            placeholder_text_color="#64748b",
-        )
-        self.reg_pass_entry.pack(fill="x", pady=(0, 6))
-
-        # Confirm Password
-        ctk.CTkLabel(
-            container,
-            text="Confirm Password",
-            font=FONT_SMALL_BOLD,
-            text_color="#cbd5e1",
-        ).pack(anchor="w", pady=(0, 2))
-
-        self.reg_pass_confirm_entry = ctk.CTkEntry(
-            container,
-            placeholder_text="••••••••",
-            show="*",
-            height=36,
-            font=FONT_BODY,
-            fg_color="#0b0f19",
-            border_color="#1e293b",
-            border_width=1,
-            corner_radius=8,
-            text_color="#f8fafc",
-            placeholder_text_color="#64748b",
-        )
-        self.reg_pass_confirm_entry.pack(fill="x", pady=(0, 4))
-        self.reg_pass_confirm_entry.bind("<Return>", lambda _: self._handle_register())
-
-        # Message Label
-        self.reg_msg_lbl = ctk.CTkLabel(
-            container,
-            text="",
-            font=FONT_SMALL_BOLD,
-            text_color=COLOR_DANGER,
-        )
-        self.reg_msg_lbl.pack(pady=(2, 4))
-
-        # Primary Register Button
-        self.btn_register = ctk.CTkButton(
-            container,
-            text="Create Account",
-            font=("Segoe UI", 13, "bold"),
-            height=42,
-            fg_color="#2563eb",
-            hover_color="#1d4ed8",
-            corner_radius=8,
-            command=self._handle_register,
-        )
-        self.btn_register.pack(fill="x", pady=(2, 4))
 
     def _on_district_changed(self, selected_district: str) -> None:
         """Dynamically populates localities dropdown based on selected district."""
@@ -542,12 +625,12 @@ class AuthView(BaseView):
 
         if ok:
             self.reg_msg_lbl.configure(text=msg, text_color=COLOR_SUCCESS)
-            # Switch to Sign In tab and pre-fill phone
-            self.switch_mode("Sign In")
+            # Switch instantaneously to Sign In view and pre-fill registered phone
+            self.show_signin()
             self.login_phone_entry.delete(0, "end")
             self.login_phone_entry.insert(0, phone)
             self.login_pass_entry.delete(0, "end")
-            self.login_msg_lbl.configure(text="Account created! Enter your password to sign in.", text_color=COLOR_SUCCESS)
+            self.login_msg_lbl.configure(text="Account created! Enter password to sign in.", text_color=COLOR_SUCCESS)
         else:
             self.reg_msg_lbl.configure(text=msg, text_color=COLOR_DANGER)
 
