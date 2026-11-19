@@ -18,6 +18,7 @@ if PROJECT_ROOT not in sys.path:
 from coordinates import DISTRICTS, LOCALITIES_BY_DISTRICT
 from views.base_view import (
     BaseView,
+    TABVIEW_STYLE,
     COLOR_BG,
     COLOR_CARD,
     COLOR_CARD_ALT,
@@ -209,10 +210,7 @@ class AuthView(BaseView):
         self.tabview = ctk.CTkTabview(
             right_panel,
             width=460,
-            segmented_button_selected_color=COLOR_PRIMARY,
-            segmented_button_selected_hover_color=COLOR_PRIMARY_HOVER,
-            segmented_button_unselected_color=COLOR_CARD_ALT,
-            segmented_button_unselected_hover_color=COLOR_CARD_HOVER,
+            **TABVIEW_STYLE,
         )
         self.tabview.pack(padx=6, pady=6, fill="both", expand=True)
 
@@ -244,10 +242,11 @@ class AuthView(BaseView):
         self.login_phone_entry = ctk.CTkEntry(
             tab,
             placeholder_text="e.g. 9876543210",
-            height=40,
+            height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.login_phone_entry.pack(fill="x", pady=(4, 12))
@@ -258,10 +257,11 @@ class AuthView(BaseView):
             tab,
             placeholder_text="••••••••",
             show="*",
-            height=40,
+            height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.login_pass_entry.pack(fill="x", pady=(4, 8))
@@ -293,36 +293,36 @@ class AuthView(BaseView):
 
         admin_demo = ctk.CTkButton(
             btn_box,
-            text="Admin (Demo)",
+            text="Admin",
             font=FONT_SMALL_BOLD,
             height=32,
             fg_color="#581c87",
             hover_color="#4c1d95",
-            corner_radius=6,
+            corner_radius=8,
             command=lambda: self._prefill_login("0000000000", "admin123"),
         )
         admin_demo.pack(side="left", expand=True, fill="x", padx=(0, 4))
 
         emp_demo = ctk.CTkButton(
             btn_box,
-            text="Employer (Demo)",
+            text="Employer",
             font=FONT_SMALL_BOLD,
             height=32,
             fg_color="#0369a1",
             hover_color="#0284c7",
-            corner_radius=6,
+            corner_radius=8,
             command=lambda: self._prefill_login("9876543210", "pass123"),
         )
         emp_demo.pack(side="left", expand=True, fill="x", padx=4)
 
         worker_demo = ctk.CTkButton(
             btn_box,
-            text="Worker (Demo)",
+            text="Worker",
             font=FONT_SMALL_BOLD,
             height=32,
             fg_color="#047857",
             hover_color="#059669",
-            corner_radius=6,
+            corner_radius=8,
             command=lambda: self._prefill_login("9123456789", "pass123"),
         )
         worker_demo.pack(side="left", expand=True, fill="x", padx=(4, 0))
@@ -359,7 +359,8 @@ class AuthView(BaseView):
             height=36,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.reg_name_entry.pack(fill="x", pady=(0, 6))
@@ -372,7 +373,8 @@ class AuthView(BaseView):
             height=36,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.reg_phone_entry.pack(fill="x", pady=(0, 6))
@@ -443,7 +445,8 @@ class AuthView(BaseView):
             height=36,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.reg_pass_entry.pack(fill="x", pady=(0, 6))
@@ -457,7 +460,8 @@ class AuthView(BaseView):
             height=36,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.reg_pass_confirm_entry.pack(fill="x", pady=(0, 6))

@@ -19,6 +19,7 @@ import database
 from coordinates import calculate_distance, format_distance, JOB_CATEGORIES
 from views.base_view import (
     BaseView,
+    TABVIEW_STYLE,
     COLOR_CARD,
     COLOR_CARD_ALT,
     COLOR_CARD_HOVER,
@@ -28,6 +29,9 @@ from views.base_view import (
     COLOR_PRIMARY_HOVER,
     COLOR_SECONDARY,
     COLOR_SECONDARY_HOVER,
+    COLOR_BTN_SECONDARY_BG,
+    COLOR_BTN_SECONDARY_HOVER,
+    COLOR_BTN_SECONDARY_BORDER,
     COLOR_MUTED_TEXT,
     COLOR_TITLE_TEXT,
     COLOR_BODY_TEXT,
@@ -91,11 +95,7 @@ class WorkerView(BaseView):
         # Tabview for Navigation
         self.tabview = ctk.CTkTabview(
             self,
-            segmented_button_selected_color=COLOR_PRIMARY,
-            segmented_button_selected_hover_color=COLOR_PRIMARY_HOVER,
-            segmented_button_unselected_color=COLOR_CARD,
-            segmented_button_unselected_hover_color=COLOR_CARD_HOVER,
-            corner_radius=12,
+            **TABVIEW_STYLE,
         )
         self.tabview.pack(fill="both", expand=True, padx=20, pady=(0, 14))
 
@@ -134,7 +134,7 @@ class WorkerView(BaseView):
             cat_frame,
             values=["All Categories"] + JOB_CATEGORIES,
             command=lambda _: self.refresh_job_feed(),
-            height=34,
+            height=36,
             font=FONT_SMALL,
             fg_color=COLOR_INPUT_BG,
             button_color=COLOR_PRIMARY,
@@ -151,7 +151,7 @@ class WorkerView(BaseView):
             dist_frame,
             values=["All Distances", "Within 5 km", "Within 10 km", "Within 25 km", "Within 50 km"],
             command=lambda _: self.refresh_job_feed(),
-            height=34,
+            height=36,
             font=FONT_SMALL,
             fg_color=COLOR_INPUT_BG,
             button_color=COLOR_PRIMARY,
@@ -168,7 +168,7 @@ class WorkerView(BaseView):
             sort_frame,
             values=["Nearest First", "Highest Pay", "Newest First"],
             command=lambda _: self.refresh_job_feed(),
-            height=34,
+            height=36,
             font=FONT_SMALL,
             fg_color=COLOR_INPUT_BG,
             button_color=COLOR_PRIMARY,
@@ -184,17 +184,22 @@ class WorkerView(BaseView):
             width=110,
             height=34,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_job_feed,
         )
         btn_refresh.pack(side="right", pady=(14, 0))
 
         # Scrollable Feed Container
-        self.feed_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.feed_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.feed_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_job_feed()
@@ -253,20 +258,12 @@ class WorkerView(BaseView):
             processed_jobs.sort(key=lambda j: j["job_id"], reverse=True)
 
         if not processed_jobs:
-            empty_box = ctk.CTkFrame(
+            self.create_empty_state(
                 self.feed_scroll,
-                fg_color=COLOR_CARD,
-                corner_radius=14,
-                border_width=1,
-                border_color=COLOR_BORDER,
+                title="No Matching Shifts",
+                subtitle="No jobs found matching your filters. Try widening your proximity radius or selecting 'All Categories'.",
+                icon="🔍",
             )
-            empty_box.pack(fill="x", padx=16, pady=32)
-            ctk.CTkLabel(
-                empty_box,
-                text="No jobs found matching your filters.\nTry widening your search radius or selecting 'All Categories'.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=32)
             return
 
         # Render Job Cards
@@ -280,7 +277,7 @@ class WorkerView(BaseView):
 
         card = ctk.CTkFrame(
             self.feed_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -466,15 +463,20 @@ class WorkerView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_applications,
         ).pack(side="right")
 
-        self.apps_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.apps_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.apps_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_applications()
@@ -491,20 +493,12 @@ class WorkerView(BaseView):
         applications = database.get_worker_applications(user["user_id"])
 
         if not applications:
-            empty = ctk.CTkFrame(
+            self.create_empty_state(
                 self.apps_scroll,
-                fg_color=COLOR_CARD,
-                corner_radius=14,
-                border_width=1,
-                border_color=COLOR_BORDER,
+                title="No Applications Yet",
+                subtitle="You have not applied for any jobs yet. Browse open positions in 'Browse Shifts' to find nearby work!",
+                icon="📋",
             )
-            empty.pack(fill="x", padx=16, pady=32)
-            ctk.CTkLabel(
-                empty,
-                text="You have not applied for any jobs yet.\nBrowse open positions in 'Browse Shifts' to find nearby work!",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=32)
             return
 
         for app_row in applications:
@@ -513,7 +507,7 @@ class WorkerView(BaseView):
     def _render_application_card(self, app_row: Dict[str, Any]) -> None:
         card = ctk.CTkFrame(
             self.apps_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -580,10 +574,10 @@ class WorkerView(BaseView):
                 font=FONT_SMALL_BOLD,
                 width=160,
                 height=32,
-                fg_color=COLOR_CARD_ALT,
+                fg_color=COLOR_BTN_SECONDARY_BG,
                 hover_color=COLOR_DANGER,
                 border_width=1,
-                border_color=COLOR_BORDER,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
                 corner_radius=8,
                 command=lambda: self._open_dispute_modal(app_row),
             )
@@ -595,7 +589,12 @@ class WorkerView(BaseView):
     def _build_disputes_tab(self) -> None:
         tab = self.tab_disputes
 
-        self.disputes_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.disputes_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.disputes_scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
         self.refresh_disputes_tab()
@@ -626,7 +625,7 @@ class WorkerView(BaseView):
         # KPI 1: Rating Summary Card
         card_rate = ctk.CTkFrame(
             kpi_row,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -652,7 +651,7 @@ class WorkerView(BaseView):
         # KPI 2: Strikes Status Card
         card_strike = ctk.CTkFrame(
             kpi_row,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -670,7 +669,7 @@ class WorkerView(BaseView):
         # KPI 3: Account Standing Card
         card_stand = ctk.CTkFrame(
             kpi_row,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -691,7 +690,7 @@ class WorkerView(BaseView):
         if active_strikes:
             ctk.CTkLabel(self.disputes_scroll, text="Active Strikes on Record:", font=FONT_BODY_BOLD, text_color=COLOR_DANGER).pack(anchor="w", padx=10, pady=(10, 4))
             for st in active_strikes:
-                s_card = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD, corner_radius=10, border_width=1, border_color=COLOR_DANGER)
+                s_card = ctk.CTkFrame(self.disputes_scroll, fg_color=COLOR_CARD_ALT, corner_radius=10, border_width=1, border_color=COLOR_DANGER)
                 s_card.pack(fill="x", padx=6, pady=4)
                 s_box = ctk.CTkFrame(s_card, fg_color="transparent")
                 s_box.pack(fill="x", padx=14, pady=10)
@@ -710,25 +709,17 @@ class WorkerView(BaseView):
         ).pack(anchor="w", padx=10, pady=(16, 6))
 
         if not reviews:
-            no_rev_frame = ctk.CTkFrame(
+            self.create_empty_state(
                 self.disputes_scroll,
-                fg_color=COLOR_CARD,
-                corner_radius=12,
-                border_width=1,
-                border_color=COLOR_BORDER,
+                title="No Reviews Received Yet",
+                subtitle="Complete accepted shifts to earn 5-star ratings and community feedback from local employers.",
+                icon="⭐",
             )
-            no_rev_frame.pack(fill="x", padx=6, pady=4)
-            ctk.CTkLabel(
-                no_rev_frame,
-                text="No performance reviews received yet.\nComplete accepted shifts to earn 5-star ratings from local employers.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=20)
         else:
             for r in reviews:
                 r_card = ctk.CTkFrame(
                     self.disputes_scroll,
-                    fg_color=COLOR_CARD,
+                    fg_color=COLOR_CARD_ALT,
                     corner_radius=10,
                     border_width=1,
                     border_color=COLOR_BORDER,
@@ -764,20 +755,12 @@ class WorkerView(BaseView):
         ).pack(anchor="w", padx=10, pady=(20, 6))
 
         if not complaints:
-            empty = ctk.CTkFrame(
+            self.create_empty_state(
                 self.disputes_scroll,
-                fg_color=COLOR_CARD,
-                corner_radius=12,
-                border_width=1,
-                border_color=COLOR_BORDER,
+                title="No Wage Disputes Reported",
+                subtitle="You have zero wage disputes on record. If an employer withholds pay, you can lodge a dispute from 'My Applications'.",
+                icon="🛡️",
             )
-            empty.pack(fill="x", padx=6, pady=4)
-            ctk.CTkLabel(
-                empty,
-                text="No wage disputes reported. You can lodge a non-payment report from 'My Applications'.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=16)
         else:
             for c in complaints:
                 self._render_complaint_card(c)
@@ -785,7 +768,7 @@ class WorkerView(BaseView):
     def _render_complaint_card(self, c: Dict[str, Any]) -> None:
         card = ctk.CTkFrame(
             self.disputes_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=10,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -887,7 +870,8 @@ class WorkerView(BaseView):
             height=100,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         details_box.pack(fill="x", pady=(0, 8))
@@ -927,8 +911,10 @@ class WorkerView(BaseView):
             text="Cancel",
             font=FONT_BODY_BOLD,
             height=38,
-            fg_color=COLOR_SECONDARY,
-            hover_color=COLOR_SECONDARY_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=modal.destroy,
         ).pack(side="left", expand=True, fill="x", padx=(0, 6))

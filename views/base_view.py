@@ -24,6 +24,11 @@ COLOR_PRIMARY_HOVER = "#4f46e5"   # Deep Indigo
 COLOR_SECONDARY = "#334155"       # Slate
 COLOR_SECONDARY_HOVER = "#1e293b" # Darker Slate
 
+# Outlined Secondary Action Buttons
+COLOR_BTN_SECONDARY_BG = "#1e293b"
+COLOR_BTN_SECONDARY_HOVER = "#334155"
+COLOR_BTN_SECONDARY_BORDER = "#334155"
+
 # Feedback & Status Accents
 COLOR_SUCCESS = "#10b981"         # Emerald
 COLOR_SUCCESS_HOVER = "#059669"
@@ -36,10 +41,23 @@ COLOR_DANGER_HOVER = "#dc2626"
 COLOR_BG = ("#f8fafc", "#0b0f19")             # Deep obsidian canvas
 COLOR_CARD = ("#ffffff", "#111827")           # Slate-900 surface
 COLOR_CARD_HOVER = ("#f1f5f9", "#1f2937")     # Slate-800 interactive hover
-COLOR_CARD_ALT = ("#f1f5f9", "#162032")       # Subtle alternate card background
+COLOR_CARD_ALT = ("#f1f5f9", "#162032")       # Elevated card background (#162032)
 COLOR_BORDER = ("#e2e8f0", "#1e293b")         # Hairline borders
 COLOR_BORDER_LIGHT = ("#cbd5e1", "#334155")   # Prominent borders
 COLOR_INPUT_BG = ("#ffffff", "#172339")       # Form input fields
+
+# Uniform CTkTabview Obsidian Styling
+TABVIEW_STYLE = {
+    "fg_color": "#111827",
+    "border_width": 1,
+    "border_color": "#1e293b",
+    "corner_radius": 14,
+    "segmented_button_fg_color": "#0f172a",
+    "segmented_button_selected_color": "#6366f1",
+    "segmented_button_selected_hover_color": "#4f46e5",
+    "segmented_button_unselected_color": "#111827",
+    "segmented_button_unselected_hover_color": "#1e293b",
+}
 
 # Text Palette
 COLOR_TITLE_TEXT = ("#0f172a", "#f9fafb")     # Crisp white in dark mode
@@ -222,8 +240,10 @@ class BaseView(ctk.CTkFrame):
                 width=80,
                 height=34,
                 font=FONT_SMALL_BOLD,
-                fg_color=COLOR_SECONDARY,
+                fg_color=COLOR_BTN_SECONDARY_BG,
                 hover_color=COLOR_DANGER,
+                border_width=1,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
                 corner_radius=8,
                 command=self.app.logout,
             )
@@ -308,6 +328,51 @@ class BaseView(ctk.CTkFrame):
             command=modal.destroy,
         )
         btn.pack(pady=(0, 16))
+
+    def create_empty_state(
+        self,
+        parent: Any,
+        title: str,
+        subtitle: str,
+        icon: Optional[str] = None,
+    ) -> ctk.CTkFrame:
+        """Renders a styled empty-state card with bold heading and muted subtitle."""
+        card = ctk.CTkFrame(
+            parent,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card.pack(fill="x", padx=16, pady=24)
+
+        box = ctk.CTkFrame(card, fg_color="transparent")
+        box.pack(padx=24, pady=28)
+
+        if icon:
+            ctk.CTkLabel(
+                box,
+                text=icon,
+                font=(FONT_FAMILY, 26),
+            ).pack(pady=(0, 6))
+
+        ctk.CTkLabel(
+            box,
+            text=title,
+            font=FONT_CARD_TITLE,
+            text_color=COLOR_TITLE_TEXT,
+        ).pack(pady=(0, 4))
+
+        ctk.CTkLabel(
+            box,
+            text=subtitle,
+            font=FONT_SMALL,
+            text_color=COLOR_MUTED_TEXT,
+            wraplength=460,
+            justify="center",
+        ).pack()
+
+        return card
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ from coordinates import (
 )
 from views.base_view import (
     BaseView,
+    TABVIEW_STYLE,
     COLOR_CARD,
     COLOR_CARD_ALT,
     COLOR_CARD_HOVER,
@@ -32,6 +33,9 @@ from views.base_view import (
     COLOR_INPUT_BG,
     COLOR_PRIMARY,
     COLOR_PRIMARY_HOVER,
+    COLOR_BTN_SECONDARY_BG,
+    COLOR_BTN_SECONDARY_HOVER,
+    COLOR_BTN_SECONDARY_BORDER,
     COLOR_MUTED_TEXT,
     COLOR_TITLE_TEXT,
     COLOR_BODY_TEXT,
@@ -96,11 +100,7 @@ class EmployerView(BaseView):
         # Tabview for Navigation
         self.tabview = ctk.CTkTabview(
             self,
-            segmented_button_selected_color=COLOR_PRIMARY,
-            segmented_button_selected_hover_color=COLOR_PRIMARY_HOVER,
-            segmented_button_unselected_color=COLOR_CARD,
-            segmented_button_unselected_hover_color=COLOR_CARD_HOVER,
-            corner_radius=12,
+            **TABVIEW_STYLE,
         )
         self.tabview.pack(fill="both", expand=True, padx=20, pady=(0, 14))
 
@@ -134,15 +134,20 @@ class EmployerView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_listings,
         ).pack(side="right")
 
-        self.listings_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.listings_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.listings_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_listings()
@@ -159,20 +164,12 @@ class EmployerView(BaseView):
         jobs = database.get_jobs_by_employer(user["user_id"])
 
         if not jobs:
-            empty = ctk.CTkFrame(
+            self.create_empty_state(
                 self.listings_scroll,
-                fg_color=COLOR_CARD,
-                corner_radius=14,
-                border_width=1,
-                border_color=COLOR_BORDER,
+                title="No Shift Listings Yet",
+                subtitle="You have not posted any shifts yet. Click on the 'Post New Shift' tab to publish your first micro-job!",
+                icon="📢",
             )
-            empty.pack(fill="x", padx=16, pady=32)
-            ctk.CTkLabel(
-                empty,
-                text="You have not posted any shifts yet.\nClick on the 'Post New Shift' tab to publish your first micro-job!",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=32)
             return
 
         for job in jobs:
@@ -182,7 +179,7 @@ class EmployerView(BaseView):
         """Renders an individual employer job listing with collapsible applicants list."""
         card = ctk.CTkFrame(
             self.listings_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -486,8 +483,8 @@ class EmployerView(BaseView):
 
         card = ctk.CTkFrame(
             tab,
-            fg_color=COLOR_CARD,
-            corner_radius=14,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
         )
@@ -512,7 +509,8 @@ class EmployerView(BaseView):
             height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.job_title_entry.pack(fill="x", pady=(0, 12))
@@ -548,7 +546,8 @@ class EmployerView(BaseView):
             height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.job_pay_entry.pack(fill="x")
@@ -607,7 +606,8 @@ class EmployerView(BaseView):
             height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.job_date_entry.insert(0, "2026-11-20")
@@ -623,7 +623,8 @@ class EmployerView(BaseView):
             height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.job_start_entry.insert(0, "09:00")
@@ -639,7 +640,8 @@ class EmployerView(BaseView):
             height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         self.job_end_entry.insert(0, "17:00")
@@ -721,7 +723,12 @@ class EmployerView(BaseView):
     def _build_disputes_tab(self) -> None:
         tab = self.tab_disputes
 
-        self.disputes_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.disputes_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.disputes_scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
         self.refresh_disputes_tab()
@@ -745,20 +752,12 @@ class EmployerView(BaseView):
         ).pack(anchor="w", padx=10, pady=(6, 8))
 
         if not complaints:
-            empty = ctk.CTkFrame(
+            self.create_empty_state(
                 self.disputes_scroll,
-                fg_color=COLOR_CARD,
-                corner_radius=12,
-                border_width=1,
-                border_color=COLOR_BORDER,
+                title="No Attendance Disputes",
+                subtitle="No attendance disputes reported. You can report an accepted worker who failed to show up from 'My Listings'.",
+                icon="🛡️",
             )
-            empty.pack(fill="x", padx=6, pady=4)
-            ctk.CTkLabel(
-                empty,
-                text="No attendance disputes reported. You can report an accepted worker who failed to show up from 'My Listings'.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=20)
         else:
             for c in complaints:
                 self._render_no_show_complaint_card(c)
@@ -766,7 +765,7 @@ class EmployerView(BaseView):
     def _render_no_show_complaint_card(self, c: Dict[str, Any]) -> None:
         card = ctk.CTkFrame(
             self.disputes_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=10,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -852,7 +851,8 @@ class EmployerView(BaseView):
             height=100,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         details_box.pack(fill="x", pady=(0, 8))
@@ -891,8 +891,10 @@ class EmployerView(BaseView):
             text="Cancel",
             font=FONT_BODY_BOLD,
             height=38,
-            fg_color=COLOR_SECONDARY,
-            hover_color=COLOR_SECONDARY_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=modal.destroy,
         ).pack(side="left", expand=True, fill="x", padx=(0, 6))
@@ -1006,7 +1008,8 @@ class EmployerView(BaseView):
             height=85,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
-            border_color=COLOR_BORDER,
+            border_color="#334155",
+            border_width=1,
             corner_radius=8,
         )
         comment_box.pack(fill="x", pady=(0, 8))
@@ -1044,12 +1047,25 @@ class EmployerView(BaseView):
             btn_box,
             text="Cancel",
             font=FONT_BODY_BOLD,
-            fg_color=COLOR_SECONDARY,
-            hover_color=COLOR_SECONDARY_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             height=40,
             corner_radius=8,
             command=modal.destroy,
         ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ctk.CTkButton(
+            btn_box,
+            text="✓ Submit Review & Complete Shift",
+            font=FONT_BODY_BOLD,
+            fg_color=COLOR_SUCCESS,
+            hover_color=COLOR_SUCCESS_HOVER,
+            height=40,
+            corner_radius=8,
+            command=submit_review_action,
+        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
 
         ctk.CTkButton(
             btn_box,

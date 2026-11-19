@@ -18,6 +18,7 @@ import customtkinter as ctk
 import database
 from views.base_view import (
     BaseView,
+    TABVIEW_STYLE,
     COLOR_CARD,
     COLOR_CARD_ALT,
     COLOR_CARD_HOVER,
@@ -25,6 +26,9 @@ from views.base_view import (
     COLOR_INPUT_BG,
     COLOR_PRIMARY,
     COLOR_PRIMARY_HOVER,
+    COLOR_BTN_SECONDARY_BG,
+    COLOR_BTN_SECONDARY_HOVER,
+    COLOR_BTN_SECONDARY_BORDER,
     COLOR_MUTED_TEXT,
     COLOR_TITLE_TEXT,
     COLOR_BODY_TEXT,
@@ -70,17 +74,13 @@ class AdminView(BaseView):
         # Tab Navigation
         self.tabview = ctk.CTkTabview(
             self,
-            segmented_button_selected_color=COLOR_PRIMARY,
-            segmented_button_selected_hover_color=COLOR_PRIMARY_HOVER,
-            segmented_button_unselected_color=COLOR_CARD,
-            segmented_button_unselected_hover_color=COLOR_CARD_HOVER,
-            corner_radius=12,
+            **TABVIEW_STYLE,
         )
         self.tabview.pack(fill="both", expand=True, padx=20, pady=(0, 14))
 
-        self.tab_wage = self.tabview.add("  Wage Disputes (Worker vs Employer)  ")
-        self.tab_noshow = self.tabview.add("  No-Show Disputes (Employer vs Worker)  ")
-        self.tab_strikes = self.tabview.add("  Strikes & Sanctions Console  ")
+        self.tab_wage = self.tabview.add("  Wage Disputes  ")
+        self.tab_noshow = self.tabview.add("  No-Show Disputes  ")
+        self.tab_strikes = self.tabview.add("  Strikes & Sanctions  ")
         self.tab_users = self.tabview.add("  User Directory  ")
 
         self._build_wage_disputes_tab()
@@ -130,7 +130,7 @@ class AdminView(BaseView):
         for idx, (tag, val1, val2, accent_color) in enumerate(cards_data):
             c = ctk.CTkFrame(
                 grid,
-                fg_color=COLOR_CARD,
+                fg_color=COLOR_CARD_ALT,
                 corner_radius=12,
                 border_width=1,
                 border_color=COLOR_BORDER,
@@ -174,15 +174,20 @@ class AdminView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_wage_disputes,
         ).pack(side="right")
 
-        self.wage_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.wage_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.wage_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_wage_disputes()
@@ -194,14 +199,12 @@ class AdminView(BaseView):
         complaints = database.get_all_complaints(complaint_type="non_payment")
 
         if not complaints:
-            empty = ctk.CTkFrame(self.wage_scroll, fg_color=COLOR_CARD, corner_radius=12, border_width=1, border_color=COLOR_BORDER)
-            empty.pack(fill="x", padx=16, pady=32)
-            ctk.CTkLabel(
-                empty,
-                text="No wage theft complaints filed in the system.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=24)
+            self.create_empty_state(
+                self.wage_scroll,
+                title="No Wage Disputes",
+                subtitle="No worker non-payment complaints currently filed in the system.",
+                icon="🛡️",
+            )
             return
 
         for c in complaints:
@@ -210,7 +213,7 @@ class AdminView(BaseView):
     def _render_wage_complaint_card(self, c: Dict[str, Any]) -> None:
         card = ctk.CTkFrame(
             self.wage_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -260,7 +263,7 @@ class AdminView(BaseView):
         ctk.CTkLabel(content, text=specs, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(4, 6))
 
         # Statement box
-        stmt_frame = ctk.CTkFrame(content, fg_color=COLOR_CARD_ALT, corner_radius=8, border_width=1, border_color=COLOR_BORDER)
+        stmt_frame = ctk.CTkFrame(content, fg_color="#10192d", corner_radius=8, border_width=1, border_color=COLOR_BORDER)
         stmt_frame.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(
             stmt_frame,
@@ -279,10 +282,11 @@ class AdminView(BaseView):
             notes_entry = ctk.CTkEntry(
                 notes_frame,
                 placeholder_text="Enter admin investigation notes...",
-                height=34,
+                height=36,
                 font=FONT_SMALL,
                 fg_color=COLOR_INPUT_BG,
-                border_color=COLOR_BORDER,
+                border_color="#334155",
+                border_width=1,
                 corner_radius=8,
             )
             notes_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
@@ -293,9 +297,11 @@ class AdminView(BaseView):
                 text="Dismiss",
                 font=FONT_SMALL_BOLD,
                 width=90,
-                height=34,
-                fg_color=COLOR_SECONDARY,
-                hover_color=COLOR_SECONDARY_HOVER,
+                height=36,
+                fg_color=COLOR_BTN_SECONDARY_BG,
+                hover_color=COLOR_BTN_SECONDARY_HOVER,
+                border_width=1,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
                 corner_radius=8,
                 command=lambda cid=c["complaint_id"], ne=notes_entry: self._adjudicate_wage(cid, "dismissed", ne.get()),
             ).pack(side="left", padx=4)
@@ -306,7 +312,7 @@ class AdminView(BaseView):
                 text="Verify & Blacklist Employer",
                 font=FONT_SMALL_BOLD,
                 width=190,
-                height=34,
+                height=36,
                 fg_color=COLOR_DANGER,
                 hover_color=COLOR_DANGER_HOVER,
                 corner_radius=8,
@@ -365,15 +371,20 @@ class AdminView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_noshow_disputes,
         ).pack(side="right")
 
-        self.noshow_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.noshow_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.noshow_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_noshow_disputes()
@@ -385,14 +396,12 @@ class AdminView(BaseView):
         complaints = database.get_all_complaints(complaint_type="no_show")
 
         if not complaints:
-            empty = ctk.CTkFrame(self.noshow_scroll, fg_color=COLOR_CARD, corner_radius=12, border_width=1, border_color=COLOR_BORDER)
-            empty.pack(fill="x", padx=16, pady=32)
-            ctk.CTkLabel(
-                empty,
-                text="No attendance no-show disputes filed in the system.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=24)
+            self.create_empty_state(
+                self.noshow_scroll,
+                title="No Attendance Disputes",
+                subtitle="No attendance no-show disputes currently filed in the system.",
+                icon="🛡️",
+            )
             return
 
         for c in complaints:
@@ -401,7 +410,7 @@ class AdminView(BaseView):
     def _render_noshow_complaint_card(self, c: Dict[str, Any]) -> None:
         card = ctk.CTkFrame(
             self.noshow_scroll,
-            fg_color=COLOR_CARD,
+            fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
@@ -445,7 +454,7 @@ class AdminView(BaseView):
         ctk.CTkLabel(parties, text=acc_txt, font=FONT_BODY_BOLD, text_color=COLOR_DANGER).pack(anchor="w", pady=(2, 0))
 
         # Statement
-        stmt_frame = ctk.CTkFrame(content, fg_color=COLOR_CARD_ALT, corner_radius=8, border_width=1, border_color=COLOR_BORDER)
+        stmt_frame = ctk.CTkFrame(content, fg_color="#10192d", corner_radius=8, border_width=1, border_color=COLOR_BORDER)
         stmt_frame.pack(fill="x", pady=(4, 10))
         ctk.CTkLabel(
             stmt_frame,
@@ -464,10 +473,11 @@ class AdminView(BaseView):
             notes_entry = ctk.CTkEntry(
                 notes_frame,
                 placeholder_text="Enter admin investigation notes...",
-                height=34,
+                height=36,
                 font=FONT_SMALL,
                 fg_color=COLOR_INPUT_BG,
-                border_color=COLOR_BORDER,
+                border_color="#334155",
+                border_width=1,
                 corner_radius=8,
             )
             notes_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
@@ -477,9 +487,11 @@ class AdminView(BaseView):
                 text="Dismiss",
                 font=FONT_SMALL_BOLD,
                 width=90,
-                height=34,
-                fg_color=COLOR_SECONDARY,
-                hover_color=COLOR_SECONDARY_HOVER,
+                height=36,
+                fg_color=COLOR_BTN_SECONDARY_BG,
+                hover_color=COLOR_BTN_SECONDARY_HOVER,
+                border_width=1,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
                 corner_radius=8,
                 command=lambda cid=c["complaint_id"], ne=notes_entry: self._adjudicate_noshow(cid, "dismissed", ne.get()),
             ).pack(side="left", padx=4)
@@ -489,7 +501,7 @@ class AdminView(BaseView):
                 text="Verify & Issue Strike",
                 font=FONT_SMALL_BOLD,
                 width=170,
-                height=34,
+                height=36,
                 fg_color=COLOR_DANGER,
                 hover_color=COLOR_DANGER_HOVER,
                 corner_radius=8,
@@ -550,15 +562,20 @@ class AdminView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_strikes,
         ).pack(side="right")
 
-        self.strikes_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.strikes_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.strikes_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_strikes()
@@ -570,21 +587,25 @@ class AdminView(BaseView):
         strikes = database.get_all_strikes()
 
         if not strikes:
-            empty = ctk.CTkFrame(self.strikes_scroll, fg_color=COLOR_CARD, corner_radius=12, border_width=1, border_color=COLOR_BORDER)
-            empty.pack(fill="x", padx=16, pady=32)
-            ctk.CTkLabel(
-                empty,
-                text="No strikes have been recorded in the platform.",
-                font=FONT_BODY,
-                text_color=COLOR_MUTED_TEXT,
-            ).pack(pady=20)
+            self.create_empty_state(
+                self.strikes_scroll,
+                title="No Strikes Recorded",
+                subtitle="Zero strikes have been recorded in the platform.",
+                icon="⚡",
+            )
             return
 
         for st in strikes:
             self._render_strike_card(st)
 
     def _render_strike_card(self, st: Dict[str, Any]) -> None:
-        card = ctk.CTkFrame(self.strikes_scroll, fg_color=COLOR_CARD, corner_radius=12, border_width=1, border_color=COLOR_BORDER)
+        card = ctk.CTkFrame(
+            self.strikes_scroll,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
         card.pack(fill="x", padx=6, pady=6)
 
         box = ctk.CTkFrame(card, fg_color="transparent")
@@ -626,10 +647,10 @@ class AdminView(BaseView):
                 text="Reverse Strike",
                 font=FONT_SMALL_BOLD,
                 width=120,
-                height=30,
+                height=32,
                 fg_color=COLOR_PRIMARY,
                 hover_color=COLOR_PRIMARY_HOVER,
-                corner_radius=6,
+                corner_radius=8,
                 command=lambda sid=st["strike_id"]: self._handle_reverse_strike(sid),
             ).pack(side="right")
 
@@ -672,15 +693,20 @@ class AdminView(BaseView):
             width=90,
             height=32,
             font=FONT_SMALL_BOLD,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_HOVER,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
             border_width=1,
-            border_color=COLOR_BORDER,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
             command=self.refresh_users,
         ).pack(side="right")
 
-        self.users_scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self.users_scroll = ctk.CTkScrollableFrame(
+            tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
         self.users_scroll.pack(fill="both", expand=True, padx=2, pady=2)
 
         self.refresh_users()
@@ -695,7 +721,14 @@ class AdminView(BaseView):
             self._render_user_row(u)
 
     def _render_user_row(self, u: Dict[str, Any]) -> None:
-        row = ctk.CTkFrame(self.users_scroll, fg_color=COLOR_CARD, corner_radius=10, border_width=1, border_color=COLOR_BORDER)
+        row = ctk.CTkFrame(
+            self.users_scroll,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=10,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        row.pack(fill="x", padx=6, pady=4)
         row.pack(fill="x", padx=6, pady=4)
 
         inner = ctk.CTkFrame(row, fg_color="transparent")
