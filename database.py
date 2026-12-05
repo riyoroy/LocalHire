@@ -10,6 +10,8 @@ import secrets
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from coordinates import ACCURACY_LEVELS, resolve_coordinates, validate_kerala_coordinates
+
 DB_FILENAME = "localhire.db"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(BASE_DIR, DB_FILENAME)
@@ -77,6 +79,9 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         role TEXT CHECK(role IN ('worker', 'employer', 'admin')) NOT NULL,
         district TEXT NOT NULL,
         locality TEXT NOT NULL,
+        latitude REAL,
+        longitude REAL,
+        location_accuracy TEXT DEFAULT 'approximate' CHECK(location_accuracy IN ('exact', 'address', 'approximate')),
         is_blacklisted INTEGER DEFAULT 0,  -- For employers
         is_suspended INTEGER DEFAULT 0,    -- For workers
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -92,11 +97,14 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         category TEXT NOT NULL,
         district TEXT NOT NULL,
         locality TEXT NOT NULL,
+        latitude REAL,
+        longitude REAL,
+        location_accuracy TEXT DEFAULT 'approximate' CHECK(location_accuracy IN ('exact', 'address', 'approximate')),
         job_date TEXT NOT NULL,
         start_time TEXT NOT NULL,
         end_time TEXT NOT NULL,
         payment REAL NOT NULL,
-        status TEXT DEFAULT 'open' CHECK(status IN ('open', 'filled', 'completed', 'cancelled')),
+        status TEXT DEFAULT 'open' CHECK(status IN ('open', 'closed', 'filled', 'completed', 'cancelled')),
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (employer_id) REFERENCES users(user_id)
     );
@@ -171,6 +179,74 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
 
     conn.commit()
 
+    # Idempotent schema migration for existing databases
+    for table_name in ("users", "jobs"):
+        cur.execute(f"PRAGMA table_info({table_name})")
+        existing_cols = {row["name"] for row in cur.fetchall()}
+        if "latitude" not in existing_cols:
+            cur.execute(f"ALTER TABLE {table_name} ADD COLUMN latitude REAL")
+        if "longitude" not in existing_cols:
+            cur.execute(f"ALTER TABLE {table_name} ADD COLUMN longitude REAL")
+        if "location_accuracy" not in existing_cols:
+            cur.execute(f"ALTER TABLE {table_name} ADD COLUMN location_accuracy TEXT DEFAULT 'approximate'")
+    conn.commit()
+
+    # Backfill missing coordinates and location_accuracy for existing rows
+    for table_name, id_col in (("users", "user_id"), ("jobs", "job_id")):
+        cur.execute(f"UPDATE {table_name} SET location_accuracy = 'approximate' WHERE location_accuracy IS NULL OR location_accuracy = ''")
+        cur.execute(f"SELECT {id_col}, locality FROM {table_name} WHERE latitude IS NULL OR longitude IS NULL")
+        for row in cur.fetchall():
+            coords = resolve_coordinates(row["locality"])
+            if coords:
+                cur.execute(
+                    f"UPDATE {table_name} SET latitude = ?, longitude = ? WHERE {id_col} = ?",
+                    (coords[0], coords[1], row[id_col]),
+                )
+    conn.commit()
+
+    # Ensure jobs.status CHECK constraint allows 'closed' on existing databases
+    cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'")
+    jobs_ddl_row = cur.fetchone()
+    if jobs_ddl_row and "'closed'" not in (jobs_ddl_row["sql"] or ""):
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        cur.execute("BEGIN")
+        cur.execute("""
+        CREATE TABLE jobs_migrated (
+            job_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employer_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            district TEXT NOT NULL,
+            locality TEXT NOT NULL,
+            latitude REAL,
+            longitude REAL,
+            location_accuracy TEXT DEFAULT 'approximate' CHECK(location_accuracy IN ('exact', 'address', 'approximate')),
+            job_date TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            payment REAL NOT NULL,
+            status TEXT DEFAULT 'open' CHECK(status IN ('open', 'closed', 'filled', 'completed', 'cancelled')),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (employer_id) REFERENCES users(user_id)
+        )
+        """)
+        cur.execute("""
+        INSERT INTO jobs_migrated (
+            job_id, employer_id, title, category, district, locality,
+            latitude, longitude, location_accuracy,
+            job_date, start_time, end_time, payment, status, created_at
+        )
+        SELECT
+            job_id, employer_id, title, category, district, locality,
+            latitude, longitude, COALESCE(location_accuracy, 'approximate'),
+            job_date, start_time, end_time, payment, status, created_at
+        FROM jobs
+        """)
+        cur.execute("DROP TABLE jobs")
+        cur.execute("ALTER TABLE jobs_migrated RENAME TO jobs")
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = ON;")
+
     # Seed data if jobs count is 0
     cur.execute("SELECT COUNT(*) as count FROM jobs")
     job_count = cur.fetchone()["count"]
@@ -178,24 +254,27 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
     if job_count == 0:
         # Seed Admin user
         admin_hash, admin_salt = _hash_seed_password("admin123")
+        admin_coords = resolve_coordinates("Kaloor, Ernakulam") or (9.9934, 76.2970)
         cur.execute("""
-        INSERT OR IGNORE INTO users (name, phone, password_hash, salt, role, district, locality)
-        VALUES (?, ?, ?, ?, 'admin', 'Ernakulam', 'Kaloor, Ernakulam')
-        """, ("System Administrator", "0000000000", admin_hash, admin_salt))
+        INSERT OR IGNORE INTO users (name, phone, password_hash, salt, role, district, locality, latitude, longitude)
+        VALUES (?, ?, ?, ?, 'admin', 'Ernakulam', 'Kaloor, Ernakulam', ?, ?)
+        """, ("System Administrator", "0000000000", admin_hash, admin_salt, admin_coords[0], admin_coords[1]))
 
         # Seed Employer user
         emp_hash, emp_salt = _hash_seed_password("pass123")
+        emp_coords = resolve_coordinates("Chinnakada, Kollam") or (8.8856, 76.5864)
         cur.execute("""
-        INSERT OR IGNORE INTO users (name, phone, password_hash, salt, role, district, locality)
-        VALUES (?, ?, ?, ?, 'employer', 'Kollam', 'Chinnakada, Kollam')
-        """, ("Anand Retailers", "9876543210", emp_hash, emp_salt))
+        INSERT OR IGNORE INTO users (name, phone, password_hash, salt, role, district, locality, latitude, longitude)
+        VALUES (?, ?, ?, ?, 'employer', 'Kollam', 'Chinnakada, Kollam', ?, ?)
+        """, ("Anand Retailers", "9876543210", emp_hash, emp_salt, emp_coords[0], emp_coords[1]))
 
         # Seed Worker user
         wkr_hash, wkr_salt = _hash_seed_password("pass123")
+        wkr_coords = resolve_coordinates("Kundara, Kollam") or (8.9602, 76.6822)
         cur.execute("""
-        INSERT OR IGNORE INTO users (name, phone, password_hash, salt, role, district, locality)
-        VALUES (?, ?, ?, ?, 'worker', 'Kollam', 'Kundara, Kollam')
-        """, ("Rahul K", "9123456789", wkr_hash, wkr_salt))
+        INSERT OR IGNORE INTO users (name, phone, password_hash, salt, role, district, locality, latitude, longitude)
+        VALUES (?, ?, ?, ?, 'worker', 'Kollam', 'Kundara, Kollam', ?, ?)
+        """, ("Rahul K", "9123456789", wkr_hash, wkr_salt, wkr_coords[0], wkr_coords[1]))
 
         conn.commit()
 
@@ -212,6 +291,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                     "Retail",
                     "Kollam",
                     "Chinnakada, Kollam",
+                    *(resolve_coordinates("Chinnakada, Kollam") or (8.8856, 76.5864)),
                     "2026-11-15",
                     "09:00",
                     "18:00",
@@ -224,6 +304,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                     "Hospitality",
                     "Ernakulam",
                     "Kaloor, Ernakulam",
+                    *(resolve_coordinates("Kaloor, Ernakulam") or (9.9934, 76.2970)),
                     "2026-11-16",
                     "17:00",
                     "23:00",
@@ -236,6 +317,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                     "Logistics",
                     "Thiruvananthapuram",
                     "Palayam, Thiruvananthapuram",
+                    *(resolve_coordinates("Palayam, Thiruvananthapuram") or (8.5029, 76.9537)),
                     "2026-11-17",
                     "08:00",
                     "14:00",
@@ -248,6 +330,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                     "Telemarketing",
                     "Ernakulam",
                     "Edappally, Ernakulam",
+                    *(resolve_coordinates("Edappally, Ernakulam") or (10.0236, 76.3116)),
                     "2026-11-18",
                     "10:00",
                     "15:00",
@@ -257,8 +340,8 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
             ]
 
             cur.executemany("""
-            INSERT INTO jobs (employer_id, title, category, district, locality, job_date, start_time, end_time, payment, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO jobs (employer_id, title, category, district, locality, latitude, longitude, job_date, start_time, end_time, payment, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, sample_jobs)
             conn.commit()
 
@@ -289,6 +372,21 @@ def get_user_by_id(user_id: int, db_path: str = DEFAULT_DB_PATH) -> Optional[Dic
     return dict(row) if row else None
 
 
+def _validate_coordinates(latitude: Optional[float], longitude: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
+    """Validates optional latitude/longitude pair against Kerala bounds."""
+    if latitude is None and longitude is None:
+        return None, None
+    return validate_kerala_coordinates(latitude, longitude)
+
+
+def _validate_accuracy(location_accuracy: Optional[str]) -> str:
+    """Validates and normalizes location_accuracy."""
+    val = (location_accuracy or "approximate").strip().lower()
+    if val not in ACCURACY_LEVELS:
+        raise ValueError(f"Invalid location accuracy '{location_accuracy}'. Must be one of {ACCURACY_LEVELS}.")
+    return val
+
+
 def create_user(
     name: str,
     phone: str,
@@ -297,6 +395,9 @@ def create_user(
     role: str,
     district: str,
     locality: str,
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    location_accuracy: str = "approximate",
     db_path: str = DEFAULT_DB_PATH,
 ) -> int:
     """Registers a new user. Raises ValueError on duplicate phone or validation error."""
@@ -307,13 +408,21 @@ def create_user(
     if role not in ("worker", "employer", "admin"):
         raise ValueError("Invalid user role specified.")
 
+    acc_val = _validate_accuracy(location_accuracy)
+    lat_val, lon_val = _validate_coordinates(latitude, longitude)
+    if lat_val is None or lon_val is None:
+        coords = resolve_coordinates(locality)
+        if coords:
+            lat_val, lon_val = coords
+            acc_val = "approximate"
+
     conn = get_connection(db_path)
     cur = conn.cursor()
     try:
         cur.execute("""
-        INSERT INTO users (name, phone, password_hash, salt, role, district, locality)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (name.strip(), phone, password_hash, salt, role, district.strip(), locality.strip()))
+        INSERT INTO users (name, phone, password_hash, salt, role, district, locality, latitude, longitude, location_accuracy)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (name.strip(), phone, password_hash, salt, role, district.strip(), locality.strip(), lat_val, lon_val, acc_val))
         conn.commit()
         user_id = cur.lastrowid
         return user_id
@@ -321,6 +430,42 @@ def create_user(
         if "UNIQUE constraint failed: users.phone" in str(e):
             raise ValueError(f"Phone number '{phone}' is already registered.")
         raise ValueError(f"Registration error: {e}")
+    finally:
+        conn.close()
+
+
+def update_user_location(
+    user_id: int,
+    district: str,
+    locality: str,
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    location_accuracy: str = "exact",
+    db_path: str = DEFAULT_DB_PATH,
+) -> bool:
+    """Updates a user's saved district, locality label, precise coordinates, and accuracy level."""
+    if not district.strip() or not locality.strip():
+        raise ValueError("District and locality cannot be empty.")
+
+    acc_val = _validate_accuracy(location_accuracy)
+    lat_val, lon_val = _validate_coordinates(latitude, longitude)
+    if lat_val is None or lon_val is None:
+        coords = resolve_coordinates(locality)
+        if not coords:
+            raise ValueError("Please provide valid coordinates or select a known Kerala locality.")
+        lat_val, lon_val = coords
+        acc_val = "approximate"
+
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+        UPDATE users
+        SET district = ?, locality = ?, latitude = ?, longitude = ?, location_accuracy = ?
+        WHERE user_id = ?
+        """, (district.strip(), locality.strip(), lat_val, lon_val, acc_val, user_id))
+        conn.commit()
+        return cur.rowcount > 0
     finally:
         conn.close()
 
@@ -352,6 +497,9 @@ def create_job(
     start_time: str,
     end_time: str,
     payment: float,
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    location_accuracy: str = "approximate",
     db_path: str = DEFAULT_DB_PATH,
 ) -> int:
     """
@@ -382,15 +530,31 @@ def create_job(
         conn.close()
         raise ValueError("Payment amount must be greater than zero.")
 
+    try:
+        acc_val = _validate_accuracy(location_accuracy)
+        lat_val, lon_val = _validate_coordinates(latitude, longitude)
+    except ValueError:
+        conn.close()
+        raise
+
+    if lat_val is None or lon_val is None:
+        coords = resolve_coordinates(locality)
+        if coords:
+            lat_val, lon_val = coords
+            acc_val = "approximate"
+
     cur.execute("""
-    INSERT INTO jobs (employer_id, title, category, district, locality, job_date, start_time, end_time, payment, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
+    INSERT INTO jobs (employer_id, title, category, district, locality, latitude, longitude, location_accuracy, job_date, start_time, end_time, payment, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
     """, (
         employer_id,
         title.strip(),
         category.strip(),
         district.strip(),
         locality.strip(),
+        lat_val,
+        lon_val,
+        acc_val,
         job_date.strip(),
         start_time.strip(),
         end_time.strip(),
@@ -471,8 +635,8 @@ def get_job_by_id(job_id: int, db_path: str = DEFAULT_DB_PATH) -> Optional[Dict[
 
 
 def update_job_status(job_id: int, new_status: str, employer_id: Optional[int] = None, db_path: str = DEFAULT_DB_PATH) -> bool:
-    """Updates job status (open, filled, completed, cancelled)."""
-    if new_status not in ("open", "filled", "completed", "cancelled"):
+    """Updates job status (open, closed, filled, completed, cancelled)."""
+    if new_status not in ("open", "closed", "filled", "completed", "cancelled"):
         raise ValueError("Invalid job status.")
 
     conn = get_connection(db_path)
@@ -560,7 +724,9 @@ def get_worker_applications(worker_id: int, db_path: str = DEFAULT_DB_PATH) -> L
     cur.execute("""
     SELECT a.*,
            j.title as job_title, j.category as job_category, j.district as job_district,
-           j.locality as job_locality, j.job_date, j.start_time, j.end_time, j.payment,
+           j.locality as job_locality, j.latitude as job_latitude, j.longitude as job_longitude,
+           j.location_accuracy as job_location_accuracy,
+           j.job_date, j.start_time, j.end_time, j.payment,
            j.status as job_status, j.employer_id,
            u.name as employer_name, u.phone as employer_phone
     FROM applications a
@@ -581,7 +747,10 @@ def get_job_applicants(job_id: int, db_path: str = DEFAULT_DB_PATH) -> List[Dict
     cur.execute("""
     SELECT a.*,
            u.name as worker_name, u.phone as worker_phone, u.district as worker_district,
-           u.locality as worker_locality, u.is_suspended as worker_is_suspended,
+           u.locality as worker_locality,
+           ROUND(u.latitude, 2) as worker_latitude, ROUND(u.longitude, 2) as worker_longitude,
+           u.location_accuracy as worker_location_accuracy,
+           u.is_suspended as worker_is_suspended,
            (SELECT COUNT(*) FROM strikes s WHERE s.worker_id = u.user_id AND s.is_active = 1) as active_strikes_count,
            (SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.worker_id = u.user_id) as avg_rating,
            (SELECT COUNT(*) FROM reviews r WHERE r.worker_id = u.user_id) as review_count
@@ -601,32 +770,69 @@ def update_application_status(
     employer_id: Optional[int] = None,
     db_path: str = DEFAULT_DB_PATH,
 ) -> bool:
-    """Updates applicant status ('accepted', 'rejected', 'completed')."""
+    """
+    Updates applicant status ('accepted', 'rejected', 'completed').
+    When an employer accepts a pending applicant:
+      - Verifies job ownership, pending application status, and open job status.
+      - Prevents accepting a second applicant for the same shift.
+      - Atomically sets application status to 'accepted' AND job status to 'closed'
+        within the same database transaction.
+    Rejecting an applicant leaves the job status unchanged.
+    """
     if new_status not in ("pending", "accepted", "rejected", "completed"):
         raise ValueError("Invalid application status.")
 
     conn = get_connection(db_path)
     cur = conn.cursor()
 
-    cur.execute("""
-    SELECT a.job_id, j.employer_id
-    FROM applications a
-    JOIN jobs j ON a.job_id = j.job_id
-    WHERE a.application_id = ?
-    """, (application_id,))
-    row = cur.fetchone()
-    if not row:
-        conn.close()
-        raise ValueError("Application not found.")
+    try:
+        cur.execute("BEGIN")
+        cur.execute("""
+        SELECT a.job_id, a.status as app_status, j.employer_id, j.status as job_status
+        FROM applications a
+        JOIN jobs j ON a.job_id = j.job_id
+        WHERE a.application_id = ?
+        """, (application_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("Application not found.")
 
-    if employer_id is not None and row["employer_id"] != employer_id:
-        conn.close()
-        raise ValueError("Unauthorized to update this application.")
+        if employer_id is not None and row["employer_id"] != employer_id:
+            raise ValueError("Unauthorized to update this application.")
 
-    cur.execute("UPDATE applications SET status = ? WHERE application_id = ?", (new_status, application_id))
-    conn.commit()
-    conn.close()
-    return True
+        current_app_status = row["app_status"]
+
+        if current_app_status == new_status:
+            raise ValueError(f"Application is already '{new_status}'.")
+
+        if new_status in ("accepted", "rejected") and current_app_status != "pending":
+            raise ValueError(
+                f"Cannot change application status from '{current_app_status}' to '{new_status}'."
+            )
+
+        if new_status == "accepted":
+            if row["job_status"] != "open":
+                raise ValueError("Cannot accept applicant because this job listing is already closed.")
+
+            cur.execute(
+                "SELECT COUNT(*) as cnt FROM applications WHERE job_id = ? AND status IN ('accepted', 'completed')",
+                (row["job_id"],),
+            )
+            if cur.fetchone()["cnt"] > 0:
+                raise ValueError("Another applicant has already been accepted for this shift.")
+
+            cur.execute("UPDATE applications SET status = 'accepted' WHERE application_id = ?", (application_id,))
+            cur.execute("UPDATE jobs SET status = 'closed' WHERE job_id = ?", (row["job_id"],))
+        else:
+            cur.execute("UPDATE applications SET status = ? WHERE application_id = ?", (new_status, application_id))
+
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 # ==============================================================================

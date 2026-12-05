@@ -14,7 +14,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from coordinates import DISTRICTS, LOCALITIES_BY_DISTRICT
+from coordinates import DISTRICTS, LOCALITIES_BY_DISTRICT, get_coordinates_for_locality
 from views.base_view import (
     BaseView,
     COLOR_SUCCESS,
@@ -614,6 +614,9 @@ class AuthView(BaseView):
             self.reg_msg_lbl.configure(text="Passwords do not match.", text_color=COLOR_DANGER)
             return
 
+        coords = get_coordinates_for_locality(locality)
+        lat_val, lon_val = coords if coords else (None, None)
+
         ok, msg = self.app.session.register(
             name=name,
             phone=phone,
@@ -621,6 +624,9 @@ class AuthView(BaseView):
             role=role,
             district=district,
             locality=locality,
+            latitude=lat_val,
+            longitude=lon_val,
+            location_accuracy="approximate",
         )
 
         if ok:

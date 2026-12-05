@@ -91,6 +91,9 @@ class SessionManager:
             "role": user["role"],
             "district": user["district"],
             "locality": user["locality"],
+            "latitude": user.get("latitude"),
+            "longitude": user.get("longitude"),
+            "location_accuracy": user.get("location_accuracy", "approximate"),
             "is_blacklisted": user["is_blacklisted"],
             "is_suspended": user["is_suspended"],
             "created_at": user["created_at"],
@@ -105,6 +108,9 @@ class SessionManager:
         role: str,
         district: str,
         locality: str,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_accuracy: str = "approximate",
     ) -> Tuple[bool, str]:
         """
         Validates and registers a new user.
@@ -140,6 +146,9 @@ class SessionManager:
                 role=role,
                 district=district,
                 locality=locality,
+                latitude=latitude,
+                longitude=longitude,
+                location_accuracy=location_accuracy,
             )
             return True, "Registration successful! You may now sign in."
         except ValueError as e:
@@ -165,6 +174,9 @@ class SessionManager:
                 "role": user["role"],
                 "district": user["district"],
                 "locality": user["locality"],
+                "latitude": user.get("latitude"),
+                "longitude": user.get("longitude"),
+                "location_accuracy": user.get("location_accuracy", "approximate"),
                 "is_blacklisted": user["is_blacklisted"],
                 "is_suspended": user["is_suspended"],
                 "created_at": user["created_at"],

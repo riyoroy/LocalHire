@@ -6,6 +6,7 @@ application status tracking, strike awareness, and wage-theft dispute reporting.
 
 import os
 import sys
+import threading
 
 # Ensure project root directory is on sys.path so direct file execution works
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,7 +17,17 @@ from typing import Any, Dict, List, Optional
 import customtkinter as ctk
 
 import database
-from coordinates import calculate_distance, format_distance, JOB_CATEGORIES
+from coordinates import (
+    DISTRICTS,
+    LOCALITIES_BY_DISTRICT,
+    calculate_distance,
+    format_distance,
+    format_accuracy_label,
+    resolve_coordinates,
+    search_osm_location,
+    validate_kerala_coordinates,
+    JOB_CATEGORIES,
+)
 from views.base_view import (
     BaseView,
     TABVIEW_STYLE,
@@ -193,6 +204,22 @@ class WorkerView(BaseView):
         )
         btn_refresh.pack(side="right", pady=(14, 0))
 
+        # Update My Location Button
+        btn_loc = ctk.CTkButton(
+            bar_inner,
+            text="📍 My Location",
+            width=115,
+            height=34,
+            font=FONT_SMALL_BOLD,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=self._open_location_modal,
+        )
+        btn_loc.pack(side="right", padx=(0, 8), pady=(14, 0))
+
         # Scrollable Feed Container
         self.feed_scroll = ctk.CTkScrollableFrame(
             tab,
@@ -214,10 +241,12 @@ class WorkerView(BaseView):
             return
 
         worker_loc = user.get("locality", "")
+        worker_lat = user.get("latitude")
+        worker_lon = user.get("longitude")
         worker_id = user["user_id"]
 
-        # Fetch all open jobs
-        jobs = database.get_jobs(status="open")
+        # Fetch open and closed jobs so workers can see CLOSED status
+        jobs = [j for j in database.get_jobs(status="all") if j["status"] in ("open", "closed")]
 
         # Fetch worker's existing applications to reflect status
         my_apps = database.get_worker_applications(worker_id)
@@ -226,7 +255,12 @@ class WorkerView(BaseView):
         # Calculate distances
         processed_jobs = []
         for job in jobs:
-            dist = calculate_distance(worker_loc, job["locality"])
+            dist = calculate_distance(
+                worker_loc,
+                job["locality"],
+                coords1=(worker_lat, worker_lon),
+                coords2=(job.get("latitude"), job.get("longitude")),
+            )
             processed_jobs.append({
                 **job,
                 "distance_km": dist,
@@ -313,6 +347,16 @@ class WorkerView(BaseView):
         )
         cat_badge.pack(side="left", padx=10)
 
+        if job.get("status") == "closed":
+            ctk.CTkLabel(
+                title_box,
+                text=" CLOSED ",
+                font=FONT_BADGE,
+                fg_color="#78350f",
+                text_color="#fbbf24",
+                corner_radius=6,
+            ).pack(side="left", padx=(0, 6))
+
         # Right Pay Tag (Prominent Emerald Pill)
         pay_box = ctk.CTkFrame(top_row, fg_color="#064e3b", corner_radius=8, border_width=1, border_color="#059669")
         pay_box.pack(side="right")
@@ -374,6 +418,33 @@ class WorkerView(BaseView):
         bot_row = ctk.CTkFrame(content, fg_color="transparent")
         bot_row.pack(fill="x", pady=(4, 0))
 
+        worker_label = user.get("locality", "My Location") if user else "My Location"
+        worker_lat = user.get("latitude") if user else None
+        worker_lon = user.get("longitude") if user else None
+
+        map_btn = ctk.CTkButton(
+            bot_row,
+            text="🗺️ View Map",
+            font=FONT_SMALL_BOLD,
+            width=105,
+            height=34,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=lambda j=job, wl=worker_label, wla=worker_lat, wlo=worker_lon: self.show_map_preview_modal(
+                worker_label=wl,
+                worker_lat=wla,
+                worker_lon=wlo,
+                job_label=j["locality"],
+                job_lat=j.get("latitude"),
+                job_lon=j.get("longitude"),
+                title=f"Map Overview — {j['title']}",
+            ),
+        )
+        map_btn.pack(side="left")
+
         if applied_status:
             status_colors = {
                 "pending": (COLOR_WARNING, "#ffffff"),
@@ -395,6 +466,19 @@ class WorkerView(BaseView):
                 state="disabled",
             )
             applied_btn.pack(side="right")
+        elif job.get("status") != "open":
+            closed_btn = ctk.CTkButton(
+                bot_row,
+                text="Listing Closed",
+                font=FONT_SMALL_BOLD,
+                width=140,
+                height=34,
+                fg_color=COLOR_SECONDARY,
+                text_color="#cbd5e1",
+                corner_radius=8,
+                state="disabled",
+            )
+            closed_btn.pack(side="right")
         elif is_suspended:
             susp_btn = ctk.CTkButton(
                 bot_row,
@@ -566,6 +650,11 @@ class WorkerView(BaseView):
             text_color=COLOR_SUCCESS,
         ).pack(side="left")
 
+        user = self.app.session.current_user
+        worker_label = user.get("locality", "My Location") if user else "My Location"
+        worker_lat = user.get("latitude") if user else None
+        worker_lon = user.get("longitude") if user else None
+
         # If job is accepted or completed, allow filing wage dispute
         if status in ("accepted", "completed"):
             dispute_btn = ctk.CTkButton(
@@ -582,6 +671,28 @@ class WorkerView(BaseView):
                 command=lambda: self._open_dispute_modal(app_row),
             )
             dispute_btn.pack(side="right")
+
+        ctk.CTkButton(
+            bot_row,
+            text="🗺️ View Map",
+            font=FONT_SMALL_BOLD,
+            width=100,
+            height=32,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=lambda ar=app_row, wl=worker_label, wla=worker_lat, wlo=worker_lon: self.show_map_preview_modal(
+                worker_label=wl,
+                worker_lat=wla,
+                worker_lon=wlo,
+                job_label=ar["job_locality"],
+                job_lat=ar.get("job_latitude"),
+                job_lon=ar.get("job_longitude"),
+                title=f"Map Overview — {ar['job_title']}",
+            ),
+        ).pack(side="right", padx=(0, 8))
 
     # ==========================================================================
     # TAB 3: ACCOUNT STANDING & REVIEWS
@@ -685,6 +796,51 @@ class WorkerView(BaseView):
         st_col = COLOR_DANGER if is_susp else COLOR_SUCCESS
         ctk.CTkLabel(cst_inner, text=st_txt, font=("Segoe UI", 20, "bold"), text_color=st_col).pack(anchor="w", pady=(4, 0))
         ctk.CTkLabel(cst_inner, text="Verified bilateral protections active", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+
+        # Saved Location & Precision Summary Card
+        loc_card = ctk.CTkFrame(
+            self.disputes_scroll,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=12,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        loc_card.pack(fill="x", padx=6, pady=(0, 12))
+
+        loc_inner = ctk.CTkFrame(loc_card, fg_color="transparent")
+        loc_inner.pack(fill="x", padx=16, pady=12)
+
+        loc_left = ctk.CTkFrame(loc_inner, fg_color="transparent")
+        loc_left.pack(side="left", fill="x", expand=True)
+
+        acc_val = user.get("location_accuracy", "approximate")
+        ctk.CTkLabel(
+            loc_left,
+            text=f"📍 Saved Location: {user.get('locality', 'Kerala')}  •  Precision: {format_accuracy_label(acc_val)}",
+            font=FONT_BODY_BOLD,
+            text_color=COLOR_TITLE_TEXT,
+        ).pack(anchor="w")
+
+        w_lat = user.get("latitude")
+        w_lon = user.get("longitude")
+        coord_txt = (
+            f"Coordinates: {w_lat:.4f}, {w_lon:.4f} (kept private from employers)"
+            if w_lat is not None and w_lon is not None
+            else "Coordinates: Using locality preset"
+        )
+        ctk.CTkLabel(loc_left, text=coord_txt, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(2, 0))
+
+        ctk.CTkButton(
+            loc_inner,
+            text="Update Location",
+            width=130,
+            height=34,
+            font=FONT_SMALL_BOLD,
+            fg_color=COLOR_PRIMARY,
+            hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
+            command=self._open_location_modal,
+        ).pack(side="right")
 
         # Strikes List
         if active_strikes:
@@ -928,6 +1084,287 @@ class WorkerView(BaseView):
             hover_color=COLOR_DANGER_HOVER,
             corner_radius=8,
             command=submit_complaint,
+        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
+
+    # ==========================================================================
+    # MODAL: UPDATE WORKER LOCATION (PRECISE COORDINATES & OSM LOOKUP)
+    # ==========================================================================
+    def _open_location_modal(self) -> None:
+        """Allows the worker to refine their location via Kerala presets, OSM search, or coordinates."""
+        user = self.app.session.current_user
+        if not user:
+            return
+
+        modal = self.show_modal(title="Update My Location", width=520, height=470)
+
+        card = ctk.CTkFrame(modal, fg_color=COLOR_CARD, corner_radius=14, border_width=1, border_color=COLOR_BORDER)
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+
+        btn_box = ctk.CTkFrame(card, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", padx=16, pady=(8, 14))
+
+        content = ctk.CTkFrame(card, fg_color="transparent")
+        content.pack(side="top", fill="both", expand=True, padx=16, pady=(14, 0))
+
+        ctk.CTkLabel(content, text="Set Precise Location", font=FONT_SECTION, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        cur_acc = user.get("location_accuracy", "approximate")
+        ctk.CTkLabel(
+            content,
+            text=f"Current: {user.get('locality', 'Kerala')} ({format_accuracy_label(cur_acc)})",
+            font=FONT_SMALL,
+            text_color=COLOR_MUTED_TEXT,
+        ).pack(anchor="w", pady=(2, 10))
+
+        accuracy_state = {"value": cur_acc}
+
+        # District & Locality Row
+        geo_row = ctk.CTkFrame(content, fg_color="transparent")
+        geo_row.pack(fill="x", pady=(0, 10))
+
+        d_col = ctk.CTkFrame(geo_row, fg_color="transparent")
+        d_col.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkLabel(d_col, text="District", font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+
+        cur_dist = user.get("district") if user.get("district") in DISTRICTS else DISTRICTS[0]
+        dist_menu = ctk.CTkOptionMenu(
+            d_col,
+            values=DISTRICTS,
+            height=36,
+            font=FONT_SMALL,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_PRIMARY,
+            corner_radius=8,
+        )
+        dist_menu.pack(fill="x")
+        dist_menu.set(cur_dist)
+
+        l_col = ctk.CTkFrame(geo_row, fg_color="transparent")
+        l_col.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        ctk.CTkLabel(l_col, text="Preset Locality", font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+
+        init_locs = LOCALITIES_BY_DISTRICT.get(cur_dist, [])
+        loc_menu = ctk.CTkOptionMenu(
+            l_col,
+            values=init_locs,
+            height=36,
+            font=FONT_SMALL,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_PRIMARY,
+            corner_radius=8,
+        )
+        loc_menu.pack(fill="x")
+        if user.get("locality") in init_locs:
+            loc_menu.set(user["locality"])
+        elif init_locs:
+            loc_menu.set(init_locs[0])
+
+        # Custom Label + OSM Lookup
+        ctk.CTkLabel(content, text="Precise Location / Area Name", font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(4, 2))
+        search_row = ctk.CTkFrame(content, fg_color="transparent")
+        search_row.pack(fill="x", pady=(0, 10))
+
+        place_entry = ctk.CTkEntry(
+            search_row,
+            placeholder_text="e.g. Technopark Phase 1, Kazhakkoottam",
+            height=36,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        place_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        place_entry.insert(0, user.get("locality", ""))
+
+        # Lat / Lon Row
+        coord_row = ctk.CTkFrame(content, fg_color="transparent")
+        coord_row.pack(fill="x", pady=(0, 6))
+
+        lat_col = ctk.CTkFrame(coord_row, fg_color="transparent")
+        lat_col.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkLabel(lat_col, text="Latitude", font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        lat_entry = ctk.CTkEntry(
+            lat_col,
+            height=36,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        lat_entry.pack(fill="x")
+
+        lon_col = ctk.CTkFrame(coord_row, fg_color="transparent")
+        lon_col.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        ctk.CTkLabel(lon_col, text="Longitude", font=FONT_SMALL_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        lon_entry = ctk.CTkEntry(
+            lon_col,
+            height=36,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        lon_entry.pack(fill="x")
+
+        status_lbl = ctk.CTkLabel(content, text="", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT)
+        status_lbl.pack(anchor="w", pady=(4, 0))
+
+        def fill_coords(lat: Optional[float], lon: Optional[float]) -> None:
+            lat_entry.delete(0, "end")
+            lon_entry.delete(0, "end")
+            if lat is not None and lon is not None:
+                lat_entry.insert(0, f"{lat:.6f}")
+                lon_entry.insert(0, f"{lon:.6f}")
+
+        init_coords = resolve_coordinates(user.get("locality"), user.get("latitude"), user.get("longitude"))
+        if init_coords:
+            fill_coords(*init_coords)
+
+        def on_loc_pick(selected_loc: str) -> None:
+            place_entry.delete(0, "end")
+            place_entry.insert(0, selected_loc)
+            coords = resolve_coordinates(selected_loc)
+            if coords:
+                fill_coords(*coords)
+                accuracy_state["value"] = "approximate"
+
+        def on_dist_pick(selected_dist: str) -> None:
+            locs = LOCALITIES_BY_DISTRICT.get(selected_dist, [])
+            loc_menu.configure(values=locs)
+            if locs:
+                loc_menu.set(locs[0])
+                on_loc_pick(locs[0])
+
+        dist_menu.configure(command=on_dist_pick)
+        loc_menu.configure(command=on_loc_pick)
+
+        def do_osm_lookup() -> None:
+            q = place_entry.get().strip()
+            if not q:
+                status_lbl.configure(text="Enter a place name to search on OpenStreetMap.", text_color=COLOR_WARNING)
+                return
+            status_lbl.configure(text="Searching OpenStreetMap...", text_color=COLOR_MUTED_TEXT)
+            d_hint = dist_menu.get()
+
+            def worker() -> None:
+                try:
+                    res = search_osm_location(q, district_hint=d_hint)
+                    err = ""
+                except Exception as exc:
+                    res = None
+                    err = str(exc)
+
+                def done() -> None:
+                    if not modal.winfo_exists():
+                        return
+                    if res:
+                        if res["district"] in DISTRICTS:
+                            dist_menu.set(res["district"])
+                        place_entry.delete(0, "end")
+                        place_entry.insert(0, res["label"])
+                        fill_coords(res["latitude"], res["longitude"])
+                        accuracy_state["value"] = "address"
+                        status_lbl.configure(
+                            text=f"Found: {res['label']} — click 'Review & Confirm on Map' to verify.",
+                            text_color=COLOR_SUCCESS,
+                        )
+                    elif err:
+                        status_lbl.configure(text=f"OSM lookup failed: {err}", text_color=COLOR_WARNING)
+                    else:
+                        status_lbl.configure(
+                            text="No unambiguous Kerala match found. Refine your search or choose a preset.",
+                            text_color=COLOR_WARNING,
+                        )
+
+                if modal.winfo_exists():
+                    modal.after(0, done)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        ctk.CTkButton(
+            search_row,
+            text="🔍 Lookup OSM",
+            width=120,
+            height=36,
+            font=FONT_SMALL_BOLD,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=do_osm_lookup,
+        ).pack(side="right")
+
+        def open_confirmation_map() -> None:
+            dist_val = dist_menu.get().strip()
+            loc_val = place_entry.get().strip() or loc_menu.get().strip()
+            if not loc_val:
+                self.show_alert("Validation Error", "Please enter or select a location name.", is_error=True)
+                return
+
+            try:
+                lat_val, lon_val = validate_kerala_coordinates(lat_entry.get(), lon_entry.get())
+            except ValueError as e:
+                self.show_alert("Invalid Coordinates", str(e), is_error=True)
+                return
+
+            def on_confirmed(c_label: str, final_lat: float, final_lon: float, final_acc: str) -> None:
+                try:
+                    database.update_user_location(
+                        user_id=user["user_id"],
+                        district=dist_val,
+                        locality=c_label,
+                        latitude=final_lat,
+                        longitude=final_lon,
+                        location_accuracy=final_acc,
+                    )
+                    self.app.session.refresh()
+                    if modal.winfo_exists():
+                        modal.destroy()
+                    self.refresh_job_feed()
+                    self.refresh_applications()
+                    self.refresh_disputes_tab()
+                    self.show_alert(
+                        "Location Confirmed",
+                        f"Saved '{c_label}' ({final_lat:.4f}, {final_lon:.4f}) [{format_accuracy_label(final_acc)}].",
+                    )
+                except ValueError as e:
+                    self.show_alert("Update Failed", str(e), is_error=True)
+
+            self.show_location_picker_modal(
+                location_label=loc_val,
+                latitude=lat_val,
+                longitude=lon_val,
+                accuracy=accuracy_state["value"],
+                marker_color="blue",
+                title="Confirm & Adjust Worker Location",
+                on_confirm=on_confirmed,
+            )
+
+        ctk.CTkButton(
+            btn_box,
+            text="Cancel",
+            font=FONT_BODY_BOLD,
+            height=38,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=modal.destroy,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ctk.CTkButton(
+            btn_box,
+            text="Review & Confirm on Map",
+            font=FONT_BODY_BOLD,
+            height=38,
+            fg_color=COLOR_PRIMARY,
+            hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
+            command=open_confirmation_map,
         ).pack(side="right", expand=True, fill="x", padx=(6, 0))
 
 

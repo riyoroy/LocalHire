@@ -6,6 +6,7 @@ applicant review with Haversine proximity, candidate decisions, and no-show repo
 
 import os
 import sys
+import threading
 
 # Ensure project root directory is on sys.path so direct file execution works
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +23,10 @@ from coordinates import (
     JOB_CATEGORIES,
     calculate_distance,
     format_distance,
+    format_accuracy_label,
+    resolve_coordinates,
+    search_osm_location,
+    validate_kerala_coordinates,
 )
 from views.base_view import (
     BaseView,
@@ -235,16 +240,37 @@ class EmployerView(BaseView):
         meta_txt = f"📍 {job['locality']}, {job['district']}  •  📅 {job['job_date']} ({job['start_time']} - {job['end_time']})"
         ctk.CTkLabel(mid_row, text=meta_txt, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(side="left")
 
-        # Job Status Menu (Open / Closed)
+        # Job Status Badge & Menu (Open / Closed)
         status_frame = ctk.CTkFrame(mid_row, fg_color="transparent")
         status_frame.pack(side="right")
 
+        job_status = job["status"]
+        j_badge_colors = {
+            "open": ("#064e3b", "#34d399"),
+            "closed": ("#78350f", "#fbbf24"),
+            "filled": ("#0c4a6e", "#38bdf8"),
+            "completed": ("#4c1d95", "#c4b5fd"),
+            "cancelled": ("#450a0a", "#fca5a5"),
+        }
+        jb_bg, jb_fg = j_badge_colors.get(job_status, ("#1e293b", "#cbd5e1"))
+        ctk.CTkLabel(
+            status_frame,
+            text=f" {job_status.upper()} ",
+            font=FONT_BADGE,
+            fg_color=jb_bg,
+            text_color=jb_fg,
+            corner_radius=6,
+        ).pack(side="left", padx=(0, 8))
+
         ctk.CTkLabel(status_frame, text="Status:", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(side="left", padx=(0, 6))
 
-        job_status = job["status"]
+        status_options = ["open", "closed"]
+        if job_status not in status_options:
+            status_options.append(job_status)
+
         status_menu = ctk.CTkOptionMenu(
             status_frame,
-            values=["open", "closed"],
+            values=status_options,
             command=lambda val, jid=job["job_id"]: self._update_job_status(jid, val),
             width=90,
             height=28,
@@ -319,30 +345,44 @@ class EmployerView(BaseView):
         name_txt = f"{applicant['worker_name']} (📞 {applicant['worker_phone']})"
         ctk.CTkLabel(name_line, text=name_txt, font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(side="left")
 
-        # Rating Badge (e.g. '★ 4.8 (5 reviews)' or '★ New Worker')
+        # Clickable Rating Badge (e.g. '★ 4.8 (5 reviews)' or '★ New Worker')
         avg_rating = applicant.get("avg_rating")
         review_count = applicant.get("review_count", 0)
         if review_count and review_count > 0 and avg_rating is not None:
             rating_text = f"★ {avg_rating:.1f} ({review_count} {'review' if review_count == 1 else 'reviews'})"
             rating_bg = "#854d0e"  # Dark amber
+            rating_hover = "#a16207"
             rating_fg = "#fef08a"  # Light yellow
         else:
-            rating_text = "★ New Worker"
+            rating_text = "★ New Worker (0 reviews)"
             rating_bg = "#0369a1"  # Ocean blue
+            rating_hover = "#0284c7"
             rating_fg = "#e0f2fe"
 
-        rating_badge = ctk.CTkLabel(
+        rating_badge = ctk.CTkButton(
             name_line,
-            text=f" {rating_text} ",
+            text=rating_text,
             font=FONT_BADGE,
             fg_color=rating_bg,
+            hover_color=rating_hover,
             text_color=rating_fg,
             corner_radius=6,
+            height=24,
+            width=10,
+            cursor="hand2",
+            command=lambda wid=applicant["worker_id"], wname=applicant["worker_name"]: self._open_worker_reviews_modal(
+                wid, wname
+            ),
         )
         rating_badge.pack(side="left", padx=(8, 0))
 
         # Calculate distance between worker locality and job locality
-        dist_km = calculate_distance(applicant["worker_locality"], job["locality"])
+        dist_km = calculate_distance(
+            applicant["worker_locality"],
+            job["locality"],
+            coords1=(applicant.get("worker_latitude"), applicant.get("worker_longitude")),
+            coords2=(job.get("latitude"), job.get("longitude")),
+        )
         dist_display = format_distance(dist_km)
 
         meta_txt = f"📍 Locality: {applicant['worker_locality']}  •  Proximity: {dist_display}"
@@ -363,34 +403,68 @@ class EmployerView(BaseView):
         right = ctk.CTkFrame(inner, fg_color="transparent")
         right.pack(side="right")
 
+        ctk.CTkButton(
+            right,
+            text="🗺️ Map",
+            font=FONT_SMALL_BOLD,
+            width=72,
+            height=30,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=6,
+            command=lambda j=job, a=applicant: self.show_map_preview_modal(
+                worker_label=a["worker_locality"],
+                worker_lat=a.get("worker_latitude"),
+                worker_lon=a.get("worker_longitude"),
+                job_label=j["locality"],
+                job_lat=j.get("latitude"),
+                job_lon=j.get("longitude"),
+                title=f"Proximity Map — {a['worker_name']}",
+                show_worker_coords=False,
+            ),
+        ).pack(side="left", padx=(0, 6))
+
         app_status = applicant["status"]
         app_id = applicant["application_id"]
+        is_job_open = job.get("status") == "open"
 
-        if app_status == "applied":
-            # Accept Button
+        if app_status == "pending":
+            if is_job_open:
+                # Accept Button
+                ctk.CTkButton(
+                    right,
+                    text="✓ ACCEPT",
+                    font=FONT_SMALL_BOLD,
+                    width=88,
+                    height=30,
+                    fg_color=COLOR_SUCCESS,
+                    hover_color=COLOR_SUCCESS_HOVER,
+                    corner_radius=6,
+                    command=lambda aid=app_id: self._handle_applicant_decision(aid, "accepted"),
+                ).pack(side="left", padx=4)
+            else:
+                ctk.CTkLabel(
+                    right,
+                    text=" PENDING (JOB CLOSED) ",
+                    font=FONT_BADGE,
+                    fg_color=COLOR_SECONDARY,
+                    text_color="#cbd5e1",
+                    corner_radius=6,
+                ).pack(side="left", padx=4)
+
+            # Reject Button (allowed on pending applications even if job is closed)
             ctk.CTkButton(
                 right,
-                text="✓ Accept",
+                text="✕ REJECT",
                 font=FONT_SMALL_BOLD,
-                width=80,
-                height=30,
-                fg_color=COLOR_SUCCESS,
-                hover_color=COLOR_SUCCESS_HOVER,
-                corner_radius=6,
-                command=lambda: self._handle_applicant_decision(app_id, "accepted"),
-            ).pack(side="left", padx=4)
-
-            # Reject Button
-            ctk.CTkButton(
-                right,
-                text="✕ Reject",
-                font=FONT_SMALL_BOLD,
-                width=80,
+                width=88,
                 height=30,
                 fg_color=COLOR_DANGER,
                 hover_color=COLOR_DANGER_HOVER,
                 corner_radius=6,
-                command=lambda: self._handle_applicant_decision(app_id, "rejected"),
+                command=lambda aid=app_id: self._handle_applicant_decision(aid, "rejected"),
             ).pack(side="left", padx=4)
 
         elif app_status == "accepted":
@@ -413,7 +487,7 @@ class EmployerView(BaseView):
                 fg_color=COLOR_SUCCESS,
                 hover_color=COLOR_SUCCESS_HOVER,
                 corner_radius=6,
-                command=lambda: self._open_review_modal(job, applicant),
+                command=lambda j=job, a=applicant: self._open_review_modal(j, a),
             ).pack(side="left", padx=4)
 
             # Report No-Show button
@@ -426,8 +500,18 @@ class EmployerView(BaseView):
                 fg_color=COLOR_DANGER,
                 hover_color=COLOR_DANGER_HOVER,
                 corner_radius=6,
-                command=lambda: self._open_no_show_modal(job, applicant),
+                command=lambda j=job, a=applicant: self._open_no_show_modal(j, a),
             ).pack(side="left", padx=4)
+
+        elif app_status == "rejected":
+            ctk.CTkLabel(
+                right,
+                text=" REJECTED ",
+                font=FONT_BADGE,
+                fg_color=COLOR_DANGER,
+                text_color="#ffffff",
+                corner_radius=6,
+            ).pack(side="left", padx=6)
 
         elif app_status == "completed":
             ctk.CTkLabel(
@@ -454,15 +538,36 @@ class EmployerView(BaseView):
         if not user:
             return
 
-        try:
-            database.update_application_status(
-                application_id=app_id,
-                new_status=decision,
-                employer_id=user["user_id"],
-            )
-            self.refresh_listings()
-        except ValueError as e:
-            self.show_alert("Action Failed", str(e), is_error=True)
+        if decision == "accepted":
+            title = "Confirm Acceptance"
+            msg = "Are you sure you want to accept this applicant?\n\nAccepting this applicant will automatically close the job listing to new applications."
+            confirm_txt = "Yes, Accept"
+            is_danger = False
+        else:
+            title = "Confirm Rejection"
+            msg = "Are you sure you want to reject this applicant?"
+            confirm_txt = "Yes, Reject"
+            is_danger = True
+
+        def execute_decision() -> None:
+            try:
+                database.update_application_status(
+                    application_id=app_id,
+                    new_status=decision,
+                    employer_id=user["user_id"],
+                )
+                self.refresh_listings()
+            except ValueError as e:
+                self.show_alert("Action Failed", str(e), is_error=True)
+                self.refresh_listings()
+
+        self.show_confirm_dialog(
+            title=title,
+            message=msg,
+            confirm_text=confirm_txt,
+            is_danger=is_danger,
+            on_confirm=execute_decision,
+        )
 
     def _update_job_status(self, job_id: int, new_status: str) -> None:
         user = self.app.session.current_user
@@ -481,14 +586,22 @@ class EmployerView(BaseView):
     def _build_post_job_tab(self) -> None:
         tab = self.tab_post_job
 
-        card = ctk.CTkFrame(
+        scroll = ctk.CTkScrollableFrame(
             tab,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
+        scroll.pack(fill="both", expand=True, padx=2, pady=2)
+
+        card = ctk.CTkFrame(
+            scroll,
             fg_color=COLOR_CARD_ALT,
             corner_radius=12,
             border_width=1,
             border_color=COLOR_BORDER,
         )
-        card.pack(fill="x", padx=16, pady=12)
+        card.pack(fill="x", padx=14, pady=10)
 
         content = ctk.CTkFrame(card, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=24, pady=18)
@@ -582,6 +695,7 @@ class EmployerView(BaseView):
         self.job_locality_menu = ctk.CTkOptionMenu(
             loc_box,
             values=initial_locs,
+            command=self._on_job_locality_changed,
             height=38,
             font=FONT_BODY,
             fg_color=COLOR_INPUT_BG,
@@ -591,6 +705,76 @@ class EmployerView(BaseView):
         )
         self.job_locality_menu.pack(fill="x")
         self.job_locality_menu.set(initial_locs[0])
+
+        # Precise Workplace Location & OSM Lookup
+        ctk.CTkLabel(content, text="Precise Workplace Address / Landmark", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(0, 2))
+        osm_row = ctk.CTkFrame(content, fg_color="transparent")
+        osm_row.pack(fill="x", pady=(0, 10))
+
+        self.job_precise_loc_entry = ctk.CTkEntry(
+            osm_row,
+            placeholder_text="e.g. Lulu Mall Edappally or specific street/landmark",
+            height=38,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        self.job_precise_loc_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.job_precise_loc_entry.insert(0, initial_locs[0])
+
+        ctk.CTkButton(
+            osm_row,
+            text="🔍 Lookup OSM",
+            width=125,
+            height=38,
+            font=FONT_SMALL_BOLD,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=self._lookup_job_osm,
+        ).pack(side="right")
+
+        # Latitude & Longitude Row
+        coord_box = ctk.CTkFrame(content, fg_color="transparent")
+        coord_box.pack(fill="x", pady=(0, 6))
+
+        lat_col = ctk.CTkFrame(coord_box, fg_color="transparent")
+        lat_col.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkLabel(lat_col, text="Latitude", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(0, 2))
+        self.job_lat_entry = ctk.CTkEntry(
+            lat_col,
+            height=36,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        self.job_lat_entry.pack(fill="x")
+
+        lon_col = ctk.CTkFrame(coord_box, fg_color="transparent")
+        lon_col.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        ctk.CTkLabel(lon_col, text="Longitude", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(0, 2))
+        self.job_lon_entry = ctk.CTkEntry(
+            lon_col,
+            height=36,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        self.job_lon_entry.pack(fill="x")
+
+        self.job_osm_status_lbl = ctk.CTkLabel(content, text="", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT)
+        self.job_osm_status_lbl.pack(anchor="w", pady=(0, 8))
+
+        self.job_location_accuracy = "approximate"
+        self._on_job_locality_changed(initial_locs[0])
 
         # Date and Timing Row
         time_box = ctk.CTkFrame(content, fg_color="transparent")
@@ -665,9 +849,72 @@ class EmployerView(BaseView):
         self.job_locality_menu.configure(values=localities)
         if localities:
             self.job_locality_menu.set(localities[0])
+            self._on_job_locality_changed(localities[0])
+
+    def _on_job_locality_changed(self, selected_locality: str) -> None:
+        if hasattr(self, "job_precise_loc_entry"):
+            self.job_precise_loc_entry.delete(0, "end")
+            self.job_precise_loc_entry.insert(0, selected_locality)
+        coords = resolve_coordinates(selected_locality)
+        if coords and hasattr(self, "job_lat_entry"):
+            self.job_lat_entry.delete(0, "end")
+            self.job_lat_entry.insert(0, f"{coords[0]:.6f}")
+            self.job_lon_entry.delete(0, "end")
+            self.job_lon_entry.insert(0, f"{coords[1]:.6f}")
+            self.job_location_accuracy = "approximate"
+
+    def _lookup_job_osm(self) -> None:
+        query = self.job_precise_loc_entry.get().strip()
+        if not query:
+            self.job_osm_status_lbl.configure(text="Enter a workplace address or landmark to search.", text_color=COLOR_WARNING)
+            return
+        self.job_osm_status_lbl.configure(text="Searching OpenStreetMap...", text_color=COLOR_MUTED_TEXT)
+        dist_hint = self.job_district_menu.get().strip()
+
+        def worker() -> None:
+            try:
+                res = search_osm_location(query, district_hint=dist_hint)
+                err = ""
+            except Exception as exc:
+                res = None
+                err = str(exc)
+
+            def done() -> None:
+                if not self.winfo_exists():
+                    return
+                if res:
+                    if res["district"] in DISTRICTS:
+                        self.job_district_menu.set(res["district"])
+                        locs = LOCALITIES_BY_DISTRICT.get(res["district"], [])
+                        self.job_locality_menu.configure(values=locs)
+                        if locs:
+                            self.job_locality_menu.set(locs[0])
+                    self.job_precise_loc_entry.delete(0, "end")
+                    self.job_precise_loc_entry.insert(0, res["label"])
+                    self.job_lat_entry.delete(0, "end")
+                    self.job_lat_entry.insert(0, f"{res['latitude']:.6f}")
+                    self.job_lon_entry.delete(0, "end")
+                    self.job_lon_entry.insert(0, f"{res['longitude']:.6f}")
+                    self.job_location_accuracy = "address"
+                    self.job_osm_status_lbl.configure(
+                        text=f"Found: {res['label']} — confirm on map when publishing.",
+                        text_color=COLOR_SUCCESS,
+                    )
+                elif err:
+                    self.job_osm_status_lbl.configure(text=f"OSM lookup failed: {err}", text_color=COLOR_WARNING)
+                else:
+                    self.job_osm_status_lbl.configure(
+                        text="No unambiguous Kerala match found. Refine your search or choose a preset.",
+                        text_color=COLOR_WARNING,
+                    )
+
+            if self.winfo_exists():
+                self.after(0, done)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _handle_create_job(self) -> None:
-        """Submits job creation to database layer (strictly validating blacklist)."""
+        """Validates shift details, opens map confirmation, and creates job on confirm."""
         user = self.app.session.current_user
         if not user:
             return
@@ -675,7 +922,7 @@ class EmployerView(BaseView):
         title = self.job_title_entry.get().strip()
         category = self.job_category_menu.get().strip()
         district = self.job_district_menu.get().strip()
-        locality = self.job_locality_menu.get().strip()
+        locality = self.job_precise_loc_entry.get().strip() or self.job_locality_menu.get().strip()
         job_date = self.job_date_entry.get().strip()
         start_time = self.job_start_entry.get().strip()
         end_time = self.job_end_entry.get().strip()
@@ -683,6 +930,10 @@ class EmployerView(BaseView):
 
         if not title:
             self.show_alert("Validation Error", "Job title is required.", is_error=True)
+            return
+
+        if not locality:
+            self.show_alert("Validation Error", "Workplace location is required.", is_error=True)
             return
 
         try:
@@ -694,28 +945,55 @@ class EmployerView(BaseView):
             return
 
         try:
-            job_id = database.create_job(
-                employer_id=user["user_id"],
-                title=title,
-                category=category,
-                district=district,
-                locality=locality,
-                job_date=job_date,
-                start_time=start_time,
-                end_time=end_time,
-                payment=payment,
-            )
-            self.show_alert(
-                title="Shift Published",
-                message=f"'{title}' has been published successfully. Nearby workers can now apply.",
-            )
-            self.job_title_entry.delete(0, "end")
-            self.job_pay_entry.delete(0, "end")
-            self.refresh_listings()
-            self.tabview.set("  My Listings & Applicants  ")
+            lat_val, lon_val = validate_kerala_coordinates(self.job_lat_entry.get(), self.job_lon_entry.get())
         except ValueError as e:
-            self.show_alert(title="Creation Blocked", message=str(e), is_error=True)
-            self.app.session.refresh()
+            self.show_alert("Invalid Coordinates", str(e), is_error=True)
+            return
+
+        # Determine initial accuracy (if user manually edited coordinates away from preset)
+        acc_val = getattr(self, "job_location_accuracy", "approximate")
+        preset_coords = resolve_coordinates(self.job_locality_menu.get().strip())
+        if acc_val == "approximate" and preset_coords:
+            if abs(lat_val - preset_coords[0]) > 1e-5 or abs(lon_val - preset_coords[1]) > 1e-5:
+                acc_val = "exact"
+
+        def on_confirmed(c_label: str, final_lat: float, final_lon: float, final_acc: str) -> None:
+            try:
+                database.create_job(
+                    employer_id=user["user_id"],
+                    title=title,
+                    category=category,
+                    district=district,
+                    locality=c_label,
+                    job_date=job_date,
+                    start_time=start_time,
+                    end_time=end_time,
+                    payment=payment,
+                    latitude=final_lat,
+                    longitude=final_lon,
+                    location_accuracy=final_acc,
+                )
+                self.show_alert(
+                    title="Shift Published",
+                    message=f"'{title}' published at {c_label} ({format_accuracy_label(final_acc)}).",
+                )
+                self.job_title_entry.delete(0, "end")
+                self.job_pay_entry.delete(0, "end")
+                self.refresh_listings()
+                self.tabview.set("  My Listings & Applicants  ")
+            except ValueError as e:
+                self.show_alert(title="Creation Blocked", message=str(e), is_error=True)
+                self.app.session.refresh()
+
+        self.show_location_picker_modal(
+            location_label=locality,
+            latitude=lat_val,
+            longitude=lon_val,
+            accuracy=acc_val,
+            marker_color="red",
+            title=f"Confirm Workplace Location — {title}",
+            on_confirm=on_confirmed,
+        )
 
     # ==========================================================================
     # TAB 3: NO-SHOW DISPUTES
@@ -1067,16 +1345,156 @@ class EmployerView(BaseView):
             command=submit_review_action,
         ).pack(side="right", expand=True, fill="x", padx=(6, 0))
 
+
+    # ==========================================================================
+    # MODAL: VIEW WORKER REVIEWS (READ-ONLY FOR EMPLOYERS)
+    # ==========================================================================
+    def _open_worker_reviews_modal(self, worker_id: int, worker_name: str) -> None:
+        """Opens a scrollable modal displaying the selected worker's previous reviews."""
+        rating_data = database.get_worker_rating(worker_id)
+        reviews = database.get_worker_reviews(worker_id)
+
+        modal = self.show_modal(title=f"Worker Reviews — {worker_name}", width=600, height=560)
+        modal.resizable(True, True)
+
+        card = ctk.CTkFrame(
+            modal,
+            fg_color=COLOR_CARD,
+            corner_radius=14,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+
+        # Bottom Close Button
+        btn_box = ctk.CTkFrame(card, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", padx=16, pady=(8, 14))
+
         ctk.CTkButton(
             btn_box,
-            text="✓ Submit Review & Complete Shift",
+            text="Close",
             font=FONT_BODY_BOLD,
-            fg_color=COLOR_SUCCESS,
-            hover_color=COLOR_SUCCESS_HOVER,
-            height=40,
+            width=120,
+            height=36,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
             corner_radius=8,
-            command=submit_review_action,
-        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
+            command=modal.destroy,
+        ).pack(side="right")
+
+        # Header Summary Card
+        summary = ctk.CTkFrame(
+            card,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=10,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        summary.pack(fill="x", padx=16, pady=(14, 10))
+
+        s_inner = ctk.CTkFrame(summary, fg_color="transparent")
+        s_inner.pack(fill="x", padx=14, pady=12)
+
+        top_s = ctk.CTkFrame(s_inner, fg_color="transparent")
+        top_s.pack(fill="x")
+
+        ctk.CTkLabel(
+            top_s,
+            text=f"Worker Reviews — {worker_name}",
+            font=FONT_SECTION,
+            text_color=COLOR_TITLE_TEXT,
+        ).pack(side="left")
+
+        if rating_data.review_count > 0 and rating_data.avg_rating is not None:
+            overall_txt = f"★ {rating_data.avg_rating:.1f} ({rating_data.review_count} {'review' if rating_data.review_count == 1 else 'reviews'})"
+            overall_col = "#fbbf24"
+        else:
+            overall_txt = "No reviews yet"
+            overall_col = "#38bdf8"
+
+        ctk.CTkLabel(
+            top_s,
+            text=overall_txt,
+            font=FONT_BODY_BOLD,
+            text_color=overall_col,
+        ).pack(side="right")
+
+        # Scrollable Reviews List
+        reviews_scroll = ctk.CTkScrollableFrame(
+            card,
+            fg_color="transparent",
+            scrollbar_button_color="#1e293b",
+            scrollbar_button_hover_color="#334155",
+        )
+        reviews_scroll.pack(fill="both", expand=True, padx=12, pady=(0, 6))
+
+        if not reviews:
+            self.create_empty_state(
+                reviews_scroll,
+                title="No Reviews Yet",
+                subtitle="No reviews available for this worker yet.",
+                icon="⭐",
+            )
+            return
+
+        for r in reviews:
+            r_card = ctk.CTkFrame(
+                reviews_scroll,
+                fg_color=COLOR_CARD_ALT,
+                corner_radius=10,
+                border_width=1,
+                border_color=COLOR_BORDER,
+            )
+            r_card.pack(fill="x", padx=4, pady=5)
+
+            r_box = ctk.CTkFrame(r_card, fg_color="transparent")
+            r_box.pack(fill="x", padx=14, pady=12)
+
+            top_r = ctk.CTkFrame(r_box, fg_color="transparent")
+            top_r.pack(fill="x")
+
+            stars_str = "★" * int(r["rating"]) + "☆" * (5 - int(r["rating"]))
+            ctk.CTkLabel(
+                top_r,
+                text=f"{stars_str} ({r['rating']}/5)",
+                font=FONT_BODY_BOLD,
+                text_color="#fbbf24",
+            ).pack(side="left")
+
+            ctk.CTkLabel(
+                top_r,
+                text=f"Employer: {r['employer_name']}",
+                font=FONT_SMALL_BOLD,
+                text_color=COLOR_TITLE_TEXT,
+            ).pack(side="left", padx=(12, 0))
+
+            if r.get("created_at"):
+                ctk.CTkLabel(
+                    top_r,
+                    text=str(r["created_at"]),
+                    font=FONT_SMALL,
+                    text_color=COLOR_MUTED_TEXT,
+                ).pack(side="right")
+
+            ctk.CTkLabel(
+                r_box,
+                text=f"Shift: {r['job_title']}",
+                font=FONT_SMALL,
+                text_color=COLOR_MUTED_TEXT,
+            ).pack(anchor="w", pady=(4, 2))
+
+            remark_txt = r.get("comment") or "No written remark provided."
+            remark_col = COLOR_BODY_TEXT if r.get("comment") else COLOR_MUTED_TEXT
+            ctk.CTkLabel(
+                r_box,
+                text=remark_txt,
+                font=FONT_BODY,
+                text_color=remark_col,
+                wraplength=490,
+                justify="left",
+            ).pack(anchor="w", pady=(2, 0))
 
 
 if __name__ == "__main__":
