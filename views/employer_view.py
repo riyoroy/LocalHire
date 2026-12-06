@@ -218,6 +218,20 @@ class EmployerView(BaseView):
         )
         cat_badge.pack(side="left", padx=10)
 
+        # Multi-slot spot progress badge
+        vacancies = int(job.get("vacancies") or 1)
+        accepted_cnt = int(job.get("accepted_applicant_count") or 0)
+        spot_bg = "#064e3b" if accepted_cnt < vacancies else "#78350f"
+        spot_fg = "#34d399" if accepted_cnt < vacancies else "#fbbf24"
+        ctk.CTkLabel(
+            title_box,
+            text=f" 👥 {accepted_cnt} / {vacancies} spots filled ",
+            font=FONT_BADGE,
+            fg_color=spot_bg,
+            text_color=spot_fg,
+            corner_radius=6,
+        ).pack(side="left", padx=(0, 8))
+
         # Right Pay Tag
         pay_box = ctk.CTkFrame(top_row, fg_color="#064e3b", corner_radius=8, border_width=1, border_color="#059669")
         pay_box.pack(side="right")
@@ -281,6 +295,34 @@ class EmployerView(BaseView):
         )
         status_menu.pack(side="left")
         status_menu.set(job_status)
+
+        if accepted_cnt > 0 and job_status in ("open", "closed", "filled"):
+            ctk.CTkButton(
+                status_frame,
+                text="✓ Mark Shift Completed",
+                font=FONT_SMALL_BOLD,
+                width=145,
+                height=28,
+                fg_color=COLOR_SUCCESS,
+                hover_color=COLOR_SUCCESS_HOVER,
+                corner_radius=6,
+                command=lambda jid=job["job_id"], jtitle=job["title"]: self._handle_complete_shift(jid, jtitle),
+            ).pack(side="left", padx=(8, 0))
+
+        if job_status == "open":
+            ctk.CTkButton(
+                status_frame,
+                text="Cancel Shift",
+                font=FONT_SMALL_BOLD,
+                width=92,
+                height=28,
+                fg_color=COLOR_BTN_SECONDARY_BG,
+                hover_color=COLOR_DANGER,
+                border_width=1,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
+                corner_radius=6,
+                command=lambda jid=job["job_id"], jtitle=job["title"]: self._handle_cancel_shift(jid, jtitle),
+            ).pack(side="left", padx=(8, 0))
 
         # Applicants Section Divider
         div = ctk.CTkFrame(content, height=1, fg_color=COLOR_BORDER)
@@ -490,12 +532,12 @@ class EmployerView(BaseView):
                 command=lambda j=job, a=applicant: self._open_review_modal(j, a),
             ).pack(side="left", padx=4)
 
-            # Report No-Show button
+            # Report Issue (No-Show) button
             ctk.CTkButton(
                 right,
-                text="Report No-Show",
+                text="Report Issue",
                 font=FONT_SMALL_BOLD,
-                width=115,
+                width=105,
                 height=30,
                 fg_color=COLOR_DANGER,
                 hover_color=COLOR_DANGER_HOVER,
@@ -516,12 +558,38 @@ class EmployerView(BaseView):
         elif app_status == "completed":
             ctk.CTkLabel(
                 right,
-                text=" COMPLETED & PAID ",
+                text=" COMPLETED ",
                 font=FONT_BADGE,
                 fg_color="#7c3aed",
                 text_color="#ffffff",
                 corner_radius=6,
             ).pack(side="left", padx=6)
+
+            ctk.CTkButton(
+                right,
+                text="★ Leave Review",
+                font=FONT_SMALL_BOLD,
+                width=115,
+                height=30,
+                fg_color=COLOR_PRIMARY,
+                hover_color=COLOR_PRIMARY_HOVER,
+                corner_radius=6,
+                command=lambda j=job, a=applicant: self._open_review_modal(j, a),
+            ).pack(side="left", padx=4)
+
+            ctk.CTkButton(
+                right,
+                text="Report Issue",
+                font=FONT_SMALL_BOLD,
+                width=100,
+                height=30,
+                fg_color=COLOR_BTN_SECONDARY_BG,
+                hover_color=COLOR_DANGER,
+                border_width=1,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
+                corner_radius=6,
+                command=lambda j=job, a=applicant: self._open_no_show_modal(j, a),
+            ).pack(side="left", padx=4)
 
         else:
             ctk.CTkLabel(
@@ -579,6 +647,51 @@ class EmployerView(BaseView):
             self.refresh_listings()
         except ValueError as e:
             self.show_alert("Status Update Failed", str(e), is_error=True)
+
+    def _handle_cancel_shift(self, job_id: int, job_title: str) -> None:
+        user = self.app.session.current_user
+        if not user:
+            return
+
+        def do_cancel() -> None:
+            try:
+                database.update_job_status(job_id=job_id, new_status="cancelled", employer_id=user["user_id"])
+                self.refresh_listings()
+                self.show_alert("Shift Cancelled", f"'{job_title}' has been cancelled and closed to new applicants.")
+            except ValueError as e:
+                self.show_alert("Cancellation Failed", str(e), is_error=True)
+
+        self.show_confirm_dialog(
+            title="Cancel Shift",
+            message=f"Are you sure you want to cancel '{job_title}'? Workers will no longer be able to apply.",
+            confirm_text="Yes, Cancel Shift",
+            is_danger=True,
+            on_confirm=do_cancel,
+        )
+
+    def _handle_complete_shift(self, job_id: int, job_title: str) -> None:
+        user = self.app.session.current_user
+        if not user:
+            return
+
+        def do_complete() -> None:
+            try:
+                database.complete_shift(job_id=job_id, employer_id=user["user_id"])
+                self.refresh_listings()
+                self.show_alert(
+                    "Shift Completed",
+                    f"'{job_title}' is marked completed! You can now leave reviews for your workers.",
+                )
+            except ValueError as e:
+                self.show_alert("Completion Failed", str(e), is_error=True)
+
+        self.show_confirm_dialog(
+            title="Mark Shift Completed",
+            message=f"Mark '{job_title}' as completed for all accepted workers? This will unlock Leave Review.",
+            confirm_text="Yes, Mark Completed",
+            is_danger=False,
+            on_confirm=do_complete,
+        )
 
     # ==========================================================================
     # TAB 2: POST NEW JOB
@@ -651,7 +764,7 @@ class EmployerView(BaseView):
 
         # Payment (₹)
         pay_box = ctk.CTkFrame(row1, fg_color="transparent")
-        pay_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        pay_box.pack(side="left", fill="x", expand=True, padx=8)
         ctk.CTkLabel(pay_box, text="Shift Payment (₹)", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(0, 2))
         self.job_pay_entry = ctk.CTkEntry(
             pay_box,
@@ -664,6 +777,23 @@ class EmployerView(BaseView):
             corner_radius=8,
         )
         self.job_pay_entry.pack(fill="x")
+
+        # Number of Workers Needed (Vacancies)
+        vac_box = ctk.CTkFrame(row1, fg_color="transparent")
+        vac_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        ctk.CTkLabel(vac_box, text="Workers Needed", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(0, 2))
+        self.job_vacancies_entry = ctk.CTkEntry(
+            vac_box,
+            placeholder_text="e.g. 1",
+            height=38,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        self.job_vacancies_entry.insert(0, "1")
+        self.job_vacancies_entry.pack(fill="x")
 
         # District and Locality Row
         geo_box = ctk.CTkFrame(content, fg_color="transparent")
@@ -945,6 +1075,14 @@ class EmployerView(BaseView):
             return
 
         try:
+            vac_val = int(self.job_vacancies_entry.get().strip())
+            if vac_val < 1:
+                raise ValueError()
+        except ValueError:
+            self.show_alert("Validation Error", "Number of workers needed must be an integer >= 1.", is_error=True)
+            return
+
+        try:
             lat_val, lon_val = validate_kerala_coordinates(self.job_lat_entry.get(), self.job_lon_entry.get())
         except ValueError as e:
             self.show_alert("Invalid Coordinates", str(e), is_error=True)
@@ -972,13 +1110,16 @@ class EmployerView(BaseView):
                     latitude=final_lat,
                     longitude=final_lon,
                     location_accuracy=final_acc,
+                    vacancies=vac_val,
                 )
                 self.show_alert(
                     title="Shift Published",
-                    message=f"'{title}' published at {c_label} ({format_accuracy_label(final_acc)}).",
+                    message=f"'{title}' ({vac_val} spot{'s' if vac_val > 1 else ''}) published at {c_label} ({format_accuracy_label(final_acc)}).",
                 )
                 self.job_title_entry.delete(0, "end")
                 self.job_pay_entry.delete(0, "end")
+                self.job_vacancies_entry.delete(0, "end")
+                self.job_vacancies_entry.insert(0, "1")
                 self.refresh_listings()
                 self.tabview.set("  My Listings & Applicants  ")
             except ValueError as e:

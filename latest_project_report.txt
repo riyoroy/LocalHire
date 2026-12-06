@@ -1,0 +1,219 @@
+================================================================================
+                    LOCAL HIRE - LATEST PROJECT REPORT
+================================================================================
+
+Report Date: 2026-12-06
+Workspace:   c:\Users\Riyo\Documents\LocalHire
+Status:      Feature-Complete Desktop Application (Python / CustomTkinter / SQLite)
+
+
+================================================================================
+1. PROJECT OVERVIEW
+================================================================================
+
+Local Hire is a local-first Python desktop application for direct micro-employment
+and short-term shift matching in Kerala. It connects daily-wage workers and
+students with local micro-employers across all 14 districts of Kerala, combining
+offline-capable proximity matching, interactive OpenStreetMap location selection
+and confirmation, multi-slot shift hiring, bilateral dispute accountability, and
+5-star worker reviews.
+
+Technology Stack (Verified in Environment & Pinned in requirements.txt):
+  - Language:         Python 3.14.8
+  - GUI Framework:    customtkinter 6.0.0 (built on Tkinter)
+  - Interactive Map:  tkintermapview 1.32 (OpenStreetMap tiles)
+  - Image Library:    Pillow (PIL) 13.0.0
+  - HTTP / Geocoding: requests 2.34.2 (OpenStreetMap Nominatim lookup)
+  - Database:         sqlite3 (SQLite 3.50.4, local file 'localhire.db')
+  - Security:         hashlib (SHA-256 + random per-user salt), secrets
+
+
+================================================================================
+2. PROJECT STRUCTURE
+================================================================================
+
+  LocalHire/
+  |-- main.py                    # App entry point, LocalHireApp, routing & cleanup
+  |-- auth.py                    # Password hashing & singleton SessionManager
+  |-- database.py                # SQLite schema, migrations, seed data & rules
+  |-- coordinates.py             # 14 Kerala districts, 99 localities, Haversine,
+  |                              # Kerala coordinate validation & OSM Nominatim
+  |-- requirements.txt           # Pinned Python dependencies
+  |-- localhire.db               # Persisted SQLite database
+  |-- local_hire_spec.txt        # Original V2 specification document
+  |-- project_audit_report.txt   # Earlier codebase audit snapshot
+  |-- latest_project_report.txt  # This latest project status & feature report
+  |-- .gitignore                 # Ignores venv/, __pycache__/, localhire.db, etc.
+  |-- assets/
+  |   |-- auth_bg.png            # Unused image asset (no code references)
+  |-- views/
+      |-- __init__.py            # Package marker
+      |-- base_view.py           # Obsidian/Indigo design tokens, header, modals,
+      |                          # confirm dialogs, TkinterMapView preview & picker
+      |-- auth_view.py           # Zero-stutter stacked Sign In / Create Account
+      |-- worker_view.py         # Worker Dashboard (Browse, Applications, Standing)
+      |-- employer_view.py       # Employer Console (Listings, Post Shift, No-Show)
+      |-- admin_view.py          # Admin Console (Metrics, Disputes, Strikes, Users)
+
+
+================================================================================
+3. DATABASE SCHEMA & CURRENT STATE (localhire.db)
+================================================================================
+
+6 SQLite tables with foreign keys enabled (`PRAGMA foreign_keys = ON`):
+
+  1. users
+     - user_id, name, phone (UNIQUE), password_hash, salt, role,
+       district, locality, latitude, longitude,
+       location_accuracy ('exact' | 'address' | 'approximate'),
+       is_blacklisted, is_suspended, created_at
+
+  2. jobs
+     - job_id, employer_id (FK -> users), title, category,
+       district, locality, latitude, longitude,
+       location_accuracy ('exact' | 'address' | 'approximate'),
+       job_date, start_time, end_time, payment,
+       vacancies (INTEGER NOT NULL DEFAULT 1 CHECK(vacancies >= 1)),
+       status ('open' | 'closed' | 'filled' | 'completed' | 'cancelled'),
+       created_at
+
+  3. applications
+     - application_id, job_id (FK -> jobs), worker_id (FK -> users),
+       status ('pending' | 'accepted' | 'rejected' | 'completed'), applied_at,
+       UNIQUE(job_id, worker_id)
+
+  4. complaints
+     - complaint_id, complaint_type ('non_payment' | 'no_show'),
+       job_id (FK -> jobs), complainant_id (FK -> users),
+       accused_id (FK -> users), details, agreed_payment,
+       status ('submitted' | 'under_review' | 'verified' | 'dismissed'),
+       admin_notes, reviewed_by (FK -> users), reviewed_at, created_at
+
+  5. strikes
+     - strike_id, worker_id (FK -> users), complaint_id (FK -> complaints),
+       reason, is_active, issued_at
+
+  6. reviews
+     - review_id, job_id (FK -> jobs), employer_id (FK -> users),
+       worker_id (FK -> users), rating (1-5), comment, created_at,
+       UNIQUE(job_id, worker_id)
+
+Backward-Compatible Migrations in database.init_db():
+  - Automatically adds latitude, longitude, location_accuracy, and vacancies
+    to existing users/jobs tables and backfills existing rows.
+  - Migrates legacy jobs table CHECK constraints so 'closed' status and
+    vacancies >= 1 are enforced without data loss.
+
+Current Row Counts in localhire.db:
+  users: 3 | jobs: 8 | applications: 7 | complaints: 1 | strikes: 0 | reviews: 4
+
+
+================================================================================
+4. IMPLEMENTED FEATURES & RECENT UPGRADES
+================================================================================
+
+A. Authentication & Session (auth.py, views/auth_view.py)
+  - Zero-stutter stacked Sign In / Create Account card using .tkraise().
+  - 10-digit phone validation, 6+ char password, salted SHA-256 hashing.
+  - One-click demo credential buttons (Admin, Employer, Worker).
+  - Registration stores district, locality, coordinates, and accuracy.
+
+B. Kerala Location, Validation & Interactive OpenStreetMap
+   (coordinates.py, views/base_view.py, views/worker_view.py, views/employer_view.py)
+  - Coverage: All 14 Kerala districts and 99 major towns, municipalities, and
+    localities with accurate coordinates, plus optional OpenStreetMap Nominatim
+    address/landmark lookup (`search_osm_location()`).
+  - Coordinate Validation (`validate_kerala_coordinates()`): Rejects empty,
+    non-numeric, NaN/Inf, out-of-range, swapped lat/lon, and out-of-Kerala
+    coordinates (Lat 7.9-13.0, Lon 74.5-77.8).
+  - Location Precision Levels (`location_accuracy`): Tracks 'exact' (map pin),
+    'address' (Nominatim lookup), and 'approximate' (locality preset).
+  - Location Confirmation & Pin Adjustment (`show_location_picker_modal()`):
+    Both workers (updating location) and employers (posting shifts) confirm
+    their location on an interactive TkinterMapView and can click anywhere on
+    the map to fine-tune the pin before saving.
+  - Interactive Two-Marker Map Preview (`show_map_preview_modal()`):
+    Embeds TkinterMapView with OpenStreetMap tiles, mouse-wheel zoom,
+    click-and-drag panning, visible +/-/Kerala View/Fit Both Markers controls,
+    a blue marker (Worker) and red marker (Job Workplace), and no route lines.
+  - Straight-Line Distance Presentation: Haversine distance clearly labeled
+    as `"X.X km away (straight-line distance)"`.
+  - Worker Location Privacy: `get_job_applicants()` rounds worker coordinates
+    to 2 decimal places (~1.1 km neighborhood granularity) and EmployerView
+    hides raw worker coordinates in the map modal header.
+
+C. Multi-Slot Hiring, Applicant Decisions & Lifecycle
+   (database.py, views/employer_view.py, views/worker_view.py, views/base_view.py)
+  - Multi-Slot Vacancies: Employers specify Workers Needed (`vacancies >= 1`)
+    when posting shifts; job cards in both dashboards display spot progress
+    (`👥 X / Y spots filled`).
+  - Applicant Accept / Reject: Employer Dashboard displays ✓ ACCEPT and
+    ✕ REJECT buttons alongside 🗺️ Map on pending applicants, backed by
+    confirmation dialogs (`show_confirm_dialog()`).
+  - Atomic Multi-Slot Closure (`update_application_status()`): Verifies job
+    ownership, 'open' job status, and open capacity; only sets
+    `jobs.status = 'closed'` once `(accepted_count + 1) >= vacancies`.
+  - Remaining Pending Applications: Never auto-rejected; employers can still
+    reject them, while Worker My Applications clearly displays
+    `POSITION FILLED` or `SHIFT CANCELLED` badges when appropriate.
+  - Application Withdrawal: Workers can withdraw 'pending' applications on
+    open shifts via `withdraw_application()` with confirmation.
+  - Shift Cancellation: Employers can cancel 'open' shifts (`Cancel Shift`),
+    blocking new applications.
+  - Streamlined Completion & Reviews: Employers can click `✓ Mark Shift
+    Completed` (`complete_shift()`) to mark the shift and accepted applications
+    as 'completed', immediately unlocking `★ Leave Review` on applicant rows.
+  - Report Issue: Accepted and completed shifts provide `Report Issue` buttons
+    for both Workers (`non_payment`) and Employers (`no_show`) opening
+    pre-filled complaint modals.
+
+D. Worker Feed Filtering & Sorting (views/worker_view.py)
+  - Filter bar above Browse Shifts with District (All Districts + 14 Kerala
+    districts), Category, Proximity Radius, Sort By (`Nearest First`,
+    `Highest Payment`, `Soonest Date`), and a `Hide Closed Shifts` checkbox.
+  - Empty-state card includes a one-click `Reset Filters` button.
+
+E. Employer-Side Written Worker Reviews (views/employer_view.py)
+  - Applicant rating badge (`★ 5.0 (4 reviews)` / `★ New Worker (0 reviews)`)
+    is clickable and opens `_open_worker_reviews_modal()` reusing
+    `database.get_worker_rating()` and `database.get_worker_reviews()` to show
+    overall rating, review count, star ratings, employer name, shift title,
+    date, and written remarks.
+
+F. Bilateral Protection & Admin Console (views/admin_view.py)
+  - System metrics dashboard (users, shifts, pending disputes, sanctions).
+  - Wage Disputes review (verifying permanently blacklists employer).
+  - No-Show Disputes review (verifying issues a strike; >= 3 active strikes
+    automatically suspends worker).
+  - Strikes & Sanctions console (reversing strikes lifts suspension if < 3).
+  - Complete User Directory with status badges.
+
+
+================================================================================
+5. VERIFICATION SUMMARY
+================================================================================
+
+All automated verification suites executed after final edits passed (exit code 0):
+  - Syntax Check:         ast.parse passed on all 10 project .py files.
+  - DB Migrations:        Verified on existing localhire.db, fresh temp DBs,
+                          and legacy schemas without coordinates/accuracy/vacancies.
+  - Location & Map:       Verified Kerala coordinate validation (valid + 6
+                          invalid cases), privacy rounding, live OSM Nominatim
+                          lookup, live OSM tile HTTP 200 fetch, and UI modals.
+  - Marketplace Flows:    Verified 2-slot hiring (`1/2` open, `2/2` closed),
+                          pending withdrawal, shift cancellation, `complete_shift()`
+                          unlocking `'completed'`, and `non_payment` / `no_show`
+                          dispute filing.
+  - Employer Reviews:     Verified clickable rating modal with multiple/long
+                          reviews, empty state, and strict per-worker isolation.
+
+Known Limitations / Notes:
+  - Interactive manual mouse clicking inside the live GUI window was not
+    automated; UI callbacks and modals were verified via programmatic
+    instantiation and backend integration tests.
+  - Admin credentials (0000000000 / admin123) and SHA-256 hashing are
+    designed for local academic/demo use rather than internet-facing production.
+
+================================================================================
+                              END OF REPORT
+================================================================================

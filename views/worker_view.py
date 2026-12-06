@@ -137,14 +137,36 @@ class WorkerView(BaseView):
         bar_inner = ctk.CTkFrame(filter_bar, fg_color="transparent")
         bar_inner.pack(fill="x", padx=12, pady=10)
 
+        row_top = ctk.CTkFrame(bar_inner, fg_color="transparent")
+        row_top.pack(fill="x")
+
+        # District Filter (All 14 Kerala Districts)
+        d_frame = ctk.CTkFrame(row_top, fg_color="transparent")
+        d_frame.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(d_frame, text="District", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        self.district_filter = ctk.CTkOptionMenu(
+            d_frame,
+            values=["All Districts"] + DISTRICTS,
+            command=lambda _: self.refresh_job_feed(),
+            width=150,
+            height=36,
+            font=FONT_SMALL,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_PRIMARY,
+            button_hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
+        )
+        self.district_filter.pack()
+
         # Category Filter
-        cat_frame = ctk.CTkFrame(bar_inner, fg_color="transparent")
-        cat_frame.pack(side="left", padx=(0, 12))
+        cat_frame = ctk.CTkFrame(row_top, fg_color="transparent")
+        cat_frame.pack(side="left", padx=(0, 10))
         ctk.CTkLabel(cat_frame, text="Category", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         self.cat_filter = ctk.CTkOptionMenu(
             cat_frame,
             values=["All Categories"] + JOB_CATEGORIES,
             command=lambda _: self.refresh_job_feed(),
+            width=140,
             height=36,
             font=FONT_SMALL,
             fg_color=COLOR_INPUT_BG,
@@ -155,13 +177,14 @@ class WorkerView(BaseView):
         self.cat_filter.pack()
 
         # Distance Filter
-        dist_frame = ctk.CTkFrame(bar_inner, fg_color="transparent")
-        dist_frame.pack(side="left", padx=(0, 12))
+        dist_frame = ctk.CTkFrame(row_top, fg_color="transparent")
+        dist_frame.pack(side="left", padx=(0, 10))
         ctk.CTkLabel(dist_frame, text="Proximity Radius", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         self.dist_filter = ctk.CTkOptionMenu(
             dist_frame,
             values=["All Distances", "Within 5 km", "Within 10 km", "Within 25 km", "Within 50 km"],
             command=lambda _: self.refresh_job_feed(),
+            width=135,
             height=36,
             font=FONT_SMALL,
             fg_color=COLOR_INPUT_BG,
@@ -172,13 +195,14 @@ class WorkerView(BaseView):
         self.dist_filter.pack()
 
         # Sort Filter
-        sort_frame = ctk.CTkFrame(bar_inner, fg_color="transparent")
-        sort_frame.pack(side="left", padx=(0, 12))
+        sort_frame = ctk.CTkFrame(row_top, fg_color="transparent")
+        sort_frame.pack(side="left", padx=(0, 10))
         ctk.CTkLabel(sort_frame, text="Sort By", font=FONT_SMALL_BOLD, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
         self.sort_filter = ctk.CTkOptionMenu(
             sort_frame,
-            values=["Nearest First", "Highest Pay", "Newest First"],
+            values=["Nearest First", "Highest Payment", "Soonest Date"],
             command=lambda _: self.refresh_job_feed(),
+            width=145,
             height=36,
             font=FONT_SMALL,
             fg_color=COLOR_INPUT_BG,
@@ -190,10 +214,10 @@ class WorkerView(BaseView):
 
         # Refresh Action Button
         btn_refresh = ctk.CTkButton(
-            bar_inner,
-            text="🔄 Refresh Feed",
-            width=110,
-            height=34,
+            row_top,
+            text="🔄 Refresh",
+            width=95,
+            height=36,
             font=FONT_SMALL_BOLD,
             fg_color=COLOR_BTN_SECONDARY_BG,
             hover_color=COLOR_BTN_SECONDARY_HOVER,
@@ -202,14 +226,14 @@ class WorkerView(BaseView):
             corner_radius=8,
             command=self.refresh_job_feed,
         )
-        btn_refresh.pack(side="right", pady=(14, 0))
+        btn_refresh.pack(side="right", pady=(16, 0))
 
         # Update My Location Button
         btn_loc = ctk.CTkButton(
-            bar_inner,
+            row_top,
             text="📍 My Location",
-            width=115,
-            height=34,
+            width=110,
+            height=36,
             font=FONT_SMALL_BOLD,
             fg_color=COLOR_BTN_SECONDARY_BG,
             hover_color=COLOR_BTN_SECONDARY_HOVER,
@@ -218,7 +242,26 @@ class WorkerView(BaseView):
             corner_radius=8,
             command=self._open_location_modal,
         )
-        btn_loc.pack(side="right", padx=(0, 8), pady=(14, 0))
+        btn_loc.pack(side="right", padx=(0, 8), pady=(16, 0))
+
+        # Bottom Filter Row: Hide Closed Shifts Toggle
+        row_bot = ctk.CTkFrame(bar_inner, fg_color="transparent")
+        row_bot.pack(fill="x", pady=(8, 0))
+
+        self.hide_closed_var = ctk.BooleanVar(value=False)
+        self.hide_closed_chk = ctk.CTkCheckBox(
+            row_bot,
+            text="Hide Closed Shifts",
+            variable=self.hide_closed_var,
+            command=self.refresh_job_feed,
+            font=FONT_SMALL_BOLD,
+            text_color=COLOR_BODY_TEXT,
+            fg_color=COLOR_PRIMARY,
+            hover_color=COLOR_PRIMARY_HOVER,
+            border_color="#475569",
+            corner_radius=6,
+        )
+        self.hide_closed_chk.pack(side="left")
 
         # Scrollable Feed Container
         self.feed_scroll = ctk.CTkScrollableFrame(
@@ -266,10 +309,19 @@ class WorkerView(BaseView):
                 "distance_km": dist,
             })
 
+        # Apply District Filter
+        dist_name_choice = self.district_filter.get()
+        if dist_name_choice != "All Districts":
+            processed_jobs = [j for j in processed_jobs if j.get("district") == dist_name_choice]
+
         # Apply Category Filter
         cat_choice = self.cat_filter.get()
         if cat_choice != "All Categories":
             processed_jobs = [j for j in processed_jobs if j["category"] == cat_choice]
+
+        # Apply Hide Closed Toggle
+        if self.hide_closed_var.get():
+            processed_jobs = [j for j in processed_jobs if j.get("status") == "open"]
 
         # Apply Distance Filter
         dist_choice = self.dist_filter.get()
@@ -286,23 +338,45 @@ class WorkerView(BaseView):
         sort_choice = self.sort_filter.get()
         if sort_choice == "Nearest First":
             processed_jobs.sort(key=lambda j: j["distance_km"] if j["distance_km"] is not None else 99999.0)
-        elif sort_choice == "Highest Pay":
+        elif sort_choice in ("Highest Payment", "Highest Pay"):
             processed_jobs.sort(key=lambda j: j["payment"], reverse=True)
+        elif sort_choice == "Soonest Date":
+            processed_jobs.sort(key=lambda j: (j.get("job_date", "9999-99-99"), j.get("start_time", "23:59")))
         elif sort_choice == "Newest First":
             processed_jobs.sort(key=lambda j: j["job_id"], reverse=True)
 
         if not processed_jobs:
-            self.create_empty_state(
+            empty_card = self.create_empty_state(
                 self.feed_scroll,
                 title="No Matching Shifts",
-                subtitle="No jobs found matching your filters. Try widening your proximity radius or selecting 'All Categories'.",
+                subtitle="No shifts match your current district, category, or distance filters. Reset filters to view all available shifts.",
                 icon="🔍",
             )
+            ctk.CTkButton(
+                empty_card,
+                text="Reset Filters",
+                font=FONT_BODY_BOLD,
+                width=140,
+                height=36,
+                fg_color=COLOR_PRIMARY,
+                hover_color=COLOR_PRIMARY_HOVER,
+                corner_radius=8,
+                command=self._reset_feed_filters,
+            ).pack(pady=(0, 20))
             return
 
         # Render Job Cards
         for job in processed_jobs:
             self._render_job_card(job, applied_status=applied_job_ids.get(job["job_id"]))
+
+    def _reset_feed_filters(self) -> None:
+        """Resets all Browse Shifts filters and refreshes the feed."""
+        self.district_filter.set("All Districts")
+        self.cat_filter.set("All Categories")
+        self.dist_filter.set("All Distances")
+        self.sort_filter.set("Nearest First")
+        self.hide_closed_var.set(False)
+        self.refresh_job_feed()
 
     def _render_job_card(self, job: Dict[str, Any], applied_status: Optional[str]) -> None:
         """Renders an individual job card with visual tokens and quick action button."""
@@ -407,6 +481,20 @@ class WorkerView(BaseView):
             font=FONT_BADGE,
             fg_color=COLOR_CARD_ALT,
             text_color=COLOR_BODY_TEXT,
+            corner_radius=6,
+        ).pack(side="left", padx=(0, 8))
+
+        # Multi-slot vacancy progress chip
+        vacancies = int(job.get("vacancies") or 1)
+        accepted_cnt = int(job.get("accepted_count") or 0)
+        spot_bg = "#064e3b" if accepted_cnt < vacancies else "#78350f"
+        spot_fg = "#34d399" if accepted_cnt < vacancies else "#fbbf24"
+        ctk.CTkLabel(
+            tags_line,
+            text=f" 👥 {accepted_cnt} / {vacancies} spots filled ",
+            font=FONT_BADGE,
+            fg_color=spot_bg,
+            text_color=spot_fg,
             corner_radius=6,
         ).pack(side="left")
 
@@ -608,17 +696,27 @@ class WorkerView(BaseView):
         ctk.CTkLabel(top_row, text=app_row["job_title"], font=FONT_CARD_TITLE, text_color=COLOR_TITLE_TEXT).pack(side="left")
 
         status = app_row["status"]
-        status_colors = {
-            "pending": (COLOR_WARNING, "#ffffff"),
-            "accepted": (COLOR_SUCCESS, "#ffffff"),
-            "rejected": (COLOR_DANGER, "#ffffff"),
-            "completed": ("#7c3aed", "#ffffff"),
-        }
-        bg_col, fg_col = status_colors.get(status, (COLOR_SECONDARY, "#ffffff"))
+        job_status = app_row.get("job_status", "open")
+
+        if status == "pending" and job_status == "closed":
+            badge_text = "POSITION FILLED"
+            bg_col, fg_col = "#78350f", "#fbbf24"
+        elif status == "pending" and job_status == "cancelled":
+            badge_text = "SHIFT CANCELLED"
+            bg_col, fg_col = COLOR_DANGER, "#ffffff"
+        else:
+            status_colors = {
+                "pending": (COLOR_WARNING, "#ffffff"),
+                "accepted": (COLOR_SUCCESS, "#ffffff"),
+                "rejected": (COLOR_DANGER, "#ffffff"),
+                "completed": ("#7c3aed", "#ffffff"),
+            }
+            bg_col, fg_col = status_colors.get(status, (COLOR_SECONDARY, "#ffffff"))
+            badge_text = status.upper()
 
         badge = ctk.CTkLabel(
             top_row,
-            text=f" {status.upper()} ",
+            text=f" {badge_text} ",
             font=FONT_BADGE,
             fg_color=bg_col,
             text_color=fg_col,
@@ -655,22 +753,37 @@ class WorkerView(BaseView):
         worker_lat = user.get("latitude") if user else None
         worker_lon = user.get("longitude") if user else None
 
-        # If job is accepted or completed, allow filing wage dispute
+        # If job is accepted or completed, allow reporting non-payment issue
         if status in ("accepted", "completed"):
             dispute_btn = ctk.CTkButton(
                 bot_row,
-                text="Report Non-Payment",
+                text="Report Issue",
                 font=FONT_SMALL_BOLD,
-                width=160,
+                width=120,
                 height=32,
                 fg_color=COLOR_BTN_SECONDARY_BG,
                 hover_color=COLOR_DANGER,
                 border_width=1,
                 border_color=COLOR_BTN_SECONDARY_BORDER,
                 corner_radius=8,
-                command=lambda: self._open_dispute_modal(app_row),
+                command=lambda ar=app_row: self._open_dispute_modal(ar),
             )
             dispute_btn.pack(side="right")
+        elif status == "pending" and job_status == "open":
+            withdraw_btn = ctk.CTkButton(
+                bot_row,
+                text="Withdraw",
+                font=FONT_SMALL_BOLD,
+                width=105,
+                height=32,
+                fg_color=COLOR_BTN_SECONDARY_BG,
+                hover_color=COLOR_DANGER,
+                border_width=1,
+                border_color=COLOR_BTN_SECONDARY_BORDER,
+                corner_radius=8,
+                command=lambda ar=app_row: self._handle_withdraw_application(ar),
+            )
+            withdraw_btn.pack(side="right")
 
         ctk.CTkButton(
             bot_row,
@@ -693,6 +806,32 @@ class WorkerView(BaseView):
                 title=f"Map Overview — {ar['job_title']}",
             ),
         ).pack(side="right", padx=(0, 8))
+
+    def _handle_withdraw_application(self, app_row: Dict[str, Any]) -> None:
+        """Confirms and withdraws a worker's pending application."""
+        user = self.app.session.current_user
+        if not user:
+            return
+
+        def do_withdraw() -> None:
+            try:
+                database.withdraw_application(app_row["application_id"], user["user_id"])
+                self.refresh_applications()
+                self.refresh_job_feed()
+                self.show_alert(
+                    "Application Withdrawn",
+                    f"Your application for '{app_row['job_title']}' has been withdrawn.",
+                )
+            except ValueError as e:
+                self.show_alert("Withdraw Failed", str(e), is_error=True)
+
+        self.show_confirm_dialog(
+            title="Withdraw Application",
+            message=f"Are you sure you want to withdraw your application for '{app_row['job_title']}'?",
+            confirm_text="Yes, Withdraw",
+            is_danger=True,
+            on_confirm=do_withdraw,
+        )
 
     # ==========================================================================
     # TAB 3: ACCOUNT STANDING & REVIEWS

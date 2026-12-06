@@ -104,6 +104,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         start_time TEXT NOT NULL,
         end_time TEXT NOT NULL,
         payment REAL NOT NULL,
+        vacancies INTEGER NOT NULL DEFAULT 1 CHECK(vacancies >= 1),
         status TEXT DEFAULT 'open' CHECK(status IN ('open', 'closed', 'filled', 'completed', 'cancelled')),
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (employer_id) REFERENCES users(user_id)
@@ -189,9 +190,12 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
             cur.execute(f"ALTER TABLE {table_name} ADD COLUMN longitude REAL")
         if "location_accuracy" not in existing_cols:
             cur.execute(f"ALTER TABLE {table_name} ADD COLUMN location_accuracy TEXT DEFAULT 'approximate'")
+        if table_name == "jobs" and "vacancies" not in existing_cols:
+            cur.execute("ALTER TABLE jobs ADD COLUMN vacancies INTEGER NOT NULL DEFAULT 1")
     conn.commit()
 
-    # Backfill missing coordinates and location_accuracy for existing rows
+    # Backfill missing coordinates, location_accuracy, and vacancies for existing rows
+    cur.execute("UPDATE jobs SET vacancies = 1 WHERE vacancies IS NULL OR vacancies < 1")
     for table_name, id_col in (("users", "user_id"), ("jobs", "job_id")):
         cur.execute(f"UPDATE {table_name} SET location_accuracy = 'approximate' WHERE location_accuracy IS NULL OR location_accuracy = ''")
         cur.execute(f"SELECT {id_col}, locality FROM {table_name} WHERE latitude IS NULL OR longitude IS NULL")
@@ -204,10 +208,11 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 )
     conn.commit()
 
-    # Ensure jobs.status CHECK constraint allows 'closed' on existing databases
+    # Ensure jobs.status CHECK constraint allows 'closed' and vacancies >= 1 on existing databases
     cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'")
     jobs_ddl_row = cur.fetchone()
-    if jobs_ddl_row and "'closed'" not in (jobs_ddl_row["sql"] or ""):
+    jobs_sql = (jobs_ddl_row["sql"] or "") if jobs_ddl_row else ""
+    if jobs_ddl_row and ("'closed'" not in jobs_sql or "vacancies" not in jobs_sql):
         conn.execute("PRAGMA foreign_keys = OFF;")
         cur.execute("BEGIN")
         cur.execute("""
@@ -225,6 +230,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
             start_time TEXT NOT NULL,
             end_time TEXT NOT NULL,
             payment REAL NOT NULL,
+            vacancies INTEGER NOT NULL DEFAULT 1 CHECK(vacancies >= 1),
             status TEXT DEFAULT 'open' CHECK(status IN ('open', 'closed', 'filled', 'completed', 'cancelled')),
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (employer_id) REFERENCES users(user_id)
@@ -234,12 +240,12 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         INSERT INTO jobs_migrated (
             job_id, employer_id, title, category, district, locality,
             latitude, longitude, location_accuracy,
-            job_date, start_time, end_time, payment, status, created_at
+            job_date, start_time, end_time, payment, vacancies, status, created_at
         )
         SELECT
             job_id, employer_id, title, category, district, locality,
             latitude, longitude, COALESCE(location_accuracy, 'approximate'),
-            job_date, start_time, end_time, payment, status, created_at
+            job_date, start_time, end_time, payment, COALESCE(vacancies, 1), status, created_at
         FROM jobs
         """)
         cur.execute("DROP TABLE jobs")
@@ -500,6 +506,7 @@ def create_job(
     latitude: Optional[float] = None,
     longitude: Optional[float] = None,
     location_accuracy: str = "approximate",
+    vacancies: int = 1,
     db_path: str = DEFAULT_DB_PATH,
 ) -> int:
     """
@@ -531,6 +538,14 @@ def create_job(
         raise ValueError("Payment amount must be greater than zero.")
 
     try:
+        vac_int = int(vacancies)
+        if vac_int < 1:
+            raise ValueError()
+    except (TypeError, ValueError):
+        conn.close()
+        raise ValueError("Number of workers needed (vacancies) must be at least 1.")
+
+    try:
         acc_val = _validate_accuracy(location_accuracy)
         lat_val, lon_val = _validate_coordinates(latitude, longitude)
     except ValueError:
@@ -544,8 +559,8 @@ def create_job(
             acc_val = "approximate"
 
     cur.execute("""
-    INSERT INTO jobs (employer_id, title, category, district, locality, latitude, longitude, location_accuracy, job_date, start_time, end_time, payment, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
+    INSERT INTO jobs (employer_id, title, category, district, locality, latitude, longitude, location_accuracy, job_date, start_time, end_time, payment, vacancies, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
     """, (
         employer_id,
         title.strip(),
@@ -559,6 +574,7 @@ def create_job(
         start_time.strip(),
         end_time.strip(),
         float(payment),
+        vac_int,
     ))
     conn.commit()
     job_id = cur.lastrowid
@@ -576,7 +592,9 @@ def get_jobs(
     cur = conn.cursor()
 
     query = """
-    SELECT j.*, u.name as employer_name, u.phone as employer_phone, u.locality as employer_locality
+    SELECT j.*,
+           u.name as employer_name, u.phone as employer_phone, u.locality as employer_locality,
+           (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.job_id AND a.status IN ('accepted', 'completed')) as accepted_count
     FROM jobs j
     JOIN users u ON j.employer_id = u.user_id
     WHERE 1=1
@@ -607,7 +625,7 @@ def get_jobs_by_employer(employer_id: int, db_path: str = DEFAULT_DB_PATH) -> Li
     SELECT j.*,
            COUNT(a.application_id) as applicant_count,
            SUM(CASE WHEN a.status = 'pending' THEN 1 ELSE 0 END) as pending_applicant_count,
-           SUM(CASE WHEN a.status = 'accepted' THEN 1 ELSE 0 END) as accepted_applicant_count
+           SUM(CASE WHEN a.status IN ('accepted', 'completed') THEN 1 ELSE 0 END) as accepted_applicant_count
     FROM jobs j
     LEFT JOIN applications a ON j.job_id = a.job_id
     WHERE j.employer_id = ?
@@ -788,7 +806,7 @@ def update_application_status(
     try:
         cur.execute("BEGIN")
         cur.execute("""
-        SELECT a.job_id, a.status as app_status, j.employer_id, j.status as job_status
+        SELECT a.job_id, a.status as app_status, j.employer_id, j.status as job_status, COALESCE(j.vacancies, 1) as vacancies
         FROM applications a
         JOIN jobs j ON a.job_id = j.job_id
         WHERE a.application_id = ?
@@ -814,20 +832,87 @@ def update_application_status(
             if row["job_status"] != "open":
                 raise ValueError("Cannot accept applicant because this job listing is already closed.")
 
+            vacancies = int(row["vacancies"] or 1)
             cur.execute(
                 "SELECT COUNT(*) as cnt FROM applications WHERE job_id = ? AND status IN ('accepted', 'completed')",
                 (row["job_id"],),
             )
-            if cur.fetchone()["cnt"] > 0:
-                raise ValueError("Another applicant has already been accepted for this shift.")
+            current_accepted = int(cur.fetchone()["cnt"])
+            if current_accepted >= vacancies:
+                raise ValueError("All available spots for this shift have already been filled.")
 
             cur.execute("UPDATE applications SET status = 'accepted' WHERE application_id = ?", (application_id,))
-            cur.execute("UPDATE jobs SET status = 'closed' WHERE job_id = ?", (row["job_id"],))
+            if (current_accepted + 1) >= vacancies:
+                cur.execute("UPDATE jobs SET status = 'closed' WHERE job_id = ?", (row["job_id"],))
         else:
             cur.execute("UPDATE applications SET status = ? WHERE application_id = ?", (new_status, application_id))
 
         conn.commit()
         return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def withdraw_application(application_id: int, worker_id: int, db_path: str = DEFAULT_DB_PATH) -> bool:
+    """Allows a worker to withdraw their own 'pending' application before acceptance."""
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT worker_id, status FROM applications WHERE application_id = ?",
+            (application_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("Application not found.")
+        if row["worker_id"] != worker_id:
+            raise ValueError("Unauthorized to withdraw this application.")
+        if row["status"] != "pending":
+            raise ValueError(f"Cannot withdraw application with status '{row['status']}'.")
+
+        cur.execute("DELETE FROM applications WHERE application_id = ?", (application_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def complete_shift(job_id: int, employer_id: int, db_path: str = DEFAULT_DB_PATH) -> int:
+    """
+    Marks a shift as 'completed' and transitions all 'accepted' applications on it to 'completed',
+    unlocking employer reviews.
+    """
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    try:
+        cur.execute("BEGIN")
+        cur.execute("SELECT employer_id, status FROM jobs WHERE job_id = ?", (job_id,))
+        job = cur.fetchone()
+        if not job:
+            raise ValueError("Job listing not found.")
+        if job["employer_id"] != employer_id:
+            raise ValueError("Unauthorized to complete this shift.")
+        if job["status"] == "cancelled":
+            raise ValueError("Cannot complete a cancelled shift.")
+
+        cur.execute(
+            "SELECT COUNT(*) as cnt FROM applications WHERE job_id = ? AND status IN ('accepted', 'completed')",
+            (job_id,),
+        )
+        if cur.fetchone()["cnt"] == 0:
+            raise ValueError("At least one accepted worker is required before marking a shift completed.")
+
+        cur.execute("UPDATE jobs SET status = 'completed' WHERE job_id = ?", (job_id,))
+        cur.execute(
+            "UPDATE applications SET status = 'completed' WHERE job_id = ? AND status = 'accepted'",
+            (job_id,),
+        )
+        updated_apps = cur.rowcount
+        conn.commit()
+        return updated_apps
     except Exception:
         conn.rollback()
         raise
@@ -910,9 +995,9 @@ def file_complaint(
             conn.close()
             raise ValueError("This job does not belong to you or worker did not apply.")
 
-        if app_row["status"] != "accepted":
+        if app_row["status"] not in ("accepted", "completed"):
             conn.close()
-            raise ValueError("No-show disputes can only be filed against accepted workers.")
+            raise ValueError("No-show disputes can only be filed against accepted or completed workers.")
 
         if agreed_payment is None:
             agreed_payment = app_row["payment"]
