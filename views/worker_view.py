@@ -737,7 +737,7 @@ class WorkerView(BaseView):
         timing = f"📅 {app_row['job_date']}  |  🕒 {app_row['start_time']} - {app_row['end_time']}  |  📍 {app_row['job_locality']}"
         ctk.CTkLabel(info_row, text=timing, font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w", pady=(3, 0))
 
-        # Bottom row: Agreed Pay and Wage Dispute Action
+        # Bottom row: Agreed Pay, Payment Status & Actions
         bot_row = ctk.CTkFrame(content, fg_color="transparent")
         bot_row.pack(fill="x", pady=(8, 0))
 
@@ -748,27 +748,107 @@ class WorkerView(BaseView):
             text_color=COLOR_SUCCESS,
         ).pack(side="left")
 
+        p_status = app_row.get("payment_status", "unpaid")
+        proof_path = app_row.get("payment_proof_path")
+
+        if status in ("accepted", "completed"):
+            p_badge_map = {
+                "unpaid": ("UNPAID", "#78350f", "#fbbf24"),
+                "pending_confirmation": ("PENDING CONFIRMATION", "#78350f", "#fbbf24"),
+                "confirmed": ("✓ Paid & Confirmed", "#064e3b", "#34d399"),
+                "disputed": ("PAYMENT DISPUTED", COLOR_DANGER, "#ffffff"),
+            }
+            p_txt, p_bg, p_fg = p_badge_map.get(p_status, ("UNPAID", "#78350f", "#fbbf24"))
+            ctk.CTkLabel(
+                bot_row,
+                text=f" {p_txt} ",
+                font=FONT_BADGE,
+                fg_color=p_bg,
+                text_color=p_fg,
+                corner_radius=6,
+            ).pack(side="left", padx=(10, 0))
+
         user = self.app.session.current_user
         worker_label = user.get("locality", "My Location") if user else "My Location"
         worker_lat = user.get("latitude") if user else None
         worker_lon = user.get("longitude") if user else None
 
-        # If job is accepted or completed, allow reporting non-payment issue
+        # Payment Verification & Dispute Controls
         if status in ("accepted", "completed"):
-            dispute_btn = ctk.CTkButton(
-                bot_row,
-                text="Report Issue",
-                font=FONT_SMALL_BOLD,
-                width=120,
-                height=32,
-                fg_color=COLOR_BTN_SECONDARY_BG,
-                hover_color=COLOR_DANGER,
-                border_width=1,
-                border_color=COLOR_BTN_SECONDARY_BORDER,
-                corner_radius=8,
-                command=lambda ar=app_row: self._open_dispute_modal(ar),
-            )
-            dispute_btn.pack(side="right")
+            if p_status == "pending_confirmation":
+                ctk.CTkButton(
+                    bot_row,
+                    text="Report Issue",
+                    font=FONT_SMALL_BOLD,
+                    width=105,
+                    height=32,
+                    fg_color=COLOR_BTN_SECONDARY_BG,
+                    hover_color=COLOR_DANGER,
+                    border_width=1,
+                    border_color=COLOR_BTN_SECONDARY_BORDER,
+                    corner_radius=8,
+                    command=lambda ar=app_row: self._open_dispute_modal(ar),
+                ).pack(side="right")
+
+                ctk.CTkButton(
+                    bot_row,
+                    text="✓ Confirm Payment Received",
+                    font=FONT_SMALL_BOLD,
+                    width=185,
+                    height=32,
+                    fg_color=COLOR_SUCCESS,
+                    hover_color=COLOR_SUCCESS_HOVER,
+                    corner_radius=8,
+                    command=lambda ar=app_row: self._handle_confirm_payment(ar),
+                ).pack(side="right", padx=(0, 6))
+
+                ctk.CTkButton(
+                    bot_row,
+                    text="🖼️ View Payment Proof",
+                    font=FONT_SMALL_BOLD,
+                    width=145,
+                    height=32,
+                    fg_color=COLOR_PRIMARY,
+                    hover_color=COLOR_PRIMARY_HOVER,
+                    corner_radius=8,
+                    command=lambda pp=proof_path, ar=app_row: self.show_image_preview_modal(
+                        title=f"Payment Proof — {ar['job_title']}",
+                        image_path=pp,
+                        subtitle=f"Employer: {ar['employer_name']}  •  Agreed Pay: ₹{ar['payment']:.0f}",
+                    ),
+                ).pack(side="right", padx=(0, 6))
+            elif p_status == "unpaid":
+                ctk.CTkButton(
+                    bot_row,
+                    text="Report Non-Payment",
+                    font=FONT_SMALL_BOLD,
+                    width=145,
+                    height=32,
+                    fg_color=COLOR_BTN_SECONDARY_BG,
+                    hover_color=COLOR_DANGER,
+                    border_width=1,
+                    border_color=COLOR_BTN_SECONDARY_BORDER,
+                    corner_radius=8,
+                    command=lambda ar=app_row: self._open_dispute_modal(ar),
+                ).pack(side="right")
+            elif proof_path:
+                ctk.CTkButton(
+                    bot_row,
+                    text="🖼️ View Proof",
+                    font=FONT_SMALL_BOLD,
+                    width=105,
+                    height=32,
+                    fg_color=COLOR_BTN_SECONDARY_BG,
+                    hover_color=COLOR_BTN_SECONDARY_HOVER,
+                    border_width=1,
+                    border_color=COLOR_BTN_SECONDARY_BORDER,
+                    corner_radius=8,
+                    command=lambda pp=proof_path, ar=app_row: self.show_image_preview_modal(
+                        title=f"Payment Proof — {ar['job_title']}",
+                        image_path=pp,
+                        subtitle=f"Employer: {ar['employer_name']}  •  Agreed Pay: ₹{ar['payment']:.0f}",
+                    ),
+                ).pack(side="right")
         elif status == "pending" and job_status == "open":
             withdraw_btn = ctk.CTkButton(
                 bot_row,
@@ -831,6 +911,31 @@ class WorkerView(BaseView):
             confirm_text="Yes, Withdraw",
             is_danger=True,
             on_confirm=do_withdraw,
+        )
+
+    def _handle_confirm_payment(self, app_row: Dict[str, Any]) -> None:
+        """Confirms receipt of payment after worker inspects screenshot proof."""
+        user = self.app.session.current_user
+        if not user:
+            return
+
+        def do_confirm() -> None:
+            try:
+                database.confirm_payment_received(app_row["application_id"], user["user_id"])
+                self.refresh_applications()
+                self.show_alert(
+                    "Payment Confirmed",
+                    f"You confirmed receiving ₹{app_row['payment']:.0f} for '{app_row['job_title']}'.",
+                )
+            except ValueError as e:
+                self.show_alert("Confirmation Failed", str(e), is_error=True)
+
+        self.show_confirm_dialog(
+            title="Confirm Payment Received",
+            message=f"Confirm that you have received ₹{app_row['payment']:.0f} from {app_row['employer_name']}?",
+            confirm_text="Yes, Payment Received",
+            is_danger=False,
+            on_confirm=do_confirm,
         )
 
     # ==========================================================================

@@ -15,6 +15,7 @@ from coordinates import ACCURACY_LEVELS, resolve_coordinates, validate_kerala_co
 DB_FILENAME = "localhire.db"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(BASE_DIR, DB_FILENAME)
+PROOFS_DIR = os.path.join(BASE_DIR, "assets", "proofs")
 
 
 def get_connection(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -64,7 +65,8 @@ class WorkerRating(tuple):
 
 
 def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
-    """Initializes tables and seeds initial data if database is fresh."""
+    """Initializes tables, directories, migrations, and seed data if database is fresh."""
+    os.makedirs(PROOFS_DIR, exist_ok=True)
     conn = get_connection(db_path)
     cur = conn.cursor()
 
@@ -118,6 +120,8 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         job_id INTEGER NOT NULL,
         worker_id INTEGER NOT NULL,
         status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'accepted', 'rejected', 'completed')),
+        payment_status TEXT DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'pending_confirmation', 'confirmed', 'disputed')),
+        payment_proof_path TEXT,
         applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(job_id, worker_id),
         FOREIGN KEY (job_id) REFERENCES jobs(job_id),
@@ -129,8 +133,9 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
     cur.execute("""
     CREATE TABLE IF NOT EXISTS complaints (
         complaint_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        complaint_type TEXT CHECK(complaint_type IN ('non_payment', 'no_show')) NOT NULL,
+        complaint_type TEXT CHECK(complaint_type IN ('non_payment', 'no_show', 'unconfirmed_payment')) NOT NULL,
         job_id INTEGER NOT NULL,
+        application_id INTEGER,
         complainant_id INTEGER NOT NULL,
         accused_id INTEGER NOT NULL,
         details TEXT NOT NULL,
@@ -141,6 +146,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         reviewed_at TIMESTAMP,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (job_id) REFERENCES jobs(job_id),
+        FOREIGN KEY (application_id) REFERENCES applications(application_id),
         FOREIGN KEY (complainant_id) REFERENCES users(user_id),
         FOREIGN KEY (accused_id) REFERENCES users(user_id),
         FOREIGN KEY (reviewed_by) REFERENCES users(user_id)
@@ -192,9 +198,22 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
             cur.execute(f"ALTER TABLE {table_name} ADD COLUMN location_accuracy TEXT DEFAULT 'approximate'")
         if table_name == "jobs" and "vacancies" not in existing_cols:
             cur.execute("ALTER TABLE jobs ADD COLUMN vacancies INTEGER NOT NULL DEFAULT 1")
+
+    cur.execute("PRAGMA table_info(applications)")
+    app_cols = {row["name"] for row in cur.fetchall()}
+    if "payment_status" not in app_cols:
+        cur.execute("ALTER TABLE applications ADD COLUMN payment_status TEXT DEFAULT 'unpaid'")
+    if "payment_proof_path" not in app_cols:
+        cur.execute("ALTER TABLE applications ADD COLUMN payment_proof_path TEXT")
+
+    cur.execute("PRAGMA table_info(complaints)")
+    comp_cols = {row["name"] for row in cur.fetchall()}
+    if "application_id" not in comp_cols:
+        cur.execute("ALTER TABLE complaints ADD COLUMN application_id INTEGER")
     conn.commit()
 
-    # Backfill missing coordinates, location_accuracy, and vacancies for existing rows
+    # Backfill missing coordinates, location_accuracy, vacancies, and payment_status
+    cur.execute("UPDATE applications SET payment_status = 'unpaid' WHERE payment_status IS NULL OR payment_status = ''")
     cur.execute("UPDATE jobs SET vacancies = 1 WHERE vacancies IS NULL OR vacancies < 1")
     for table_name, id_col in (("users", "user_id"), ("jobs", "job_id")):
         cur.execute(f"UPDATE {table_name} SET location_accuracy = 'approximate' WHERE location_accuracy IS NULL OR location_accuracy = ''")
@@ -250,6 +269,50 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         """)
         cur.execute("DROP TABLE jobs")
         cur.execute("ALTER TABLE jobs_migrated RENAME TO jobs")
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+    # Ensure complaints.complaint_type CHECK constraint allows 'unconfirmed_payment' on existing databases
+    cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='complaints'")
+    comp_ddl_row = cur.fetchone()
+    comp_sql = (comp_ddl_row["sql"] or "") if comp_ddl_row else ""
+    if comp_ddl_row and "'unconfirmed_payment'" not in comp_sql:
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        cur.execute("BEGIN")
+        cur.execute("""
+        CREATE TABLE complaints_migrated (
+            complaint_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            complaint_type TEXT CHECK(complaint_type IN ('non_payment', 'no_show', 'unconfirmed_payment')) NOT NULL,
+            job_id INTEGER NOT NULL,
+            application_id INTEGER,
+            complainant_id INTEGER NOT NULL,
+            accused_id INTEGER NOT NULL,
+            details TEXT NOT NULL,
+            agreed_payment REAL,
+            status TEXT DEFAULT 'submitted' CHECK(status IN ('submitted', 'under_review', 'verified', 'dismissed')),
+            admin_notes TEXT,
+            reviewed_by INTEGER,
+            reviewed_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (job_id) REFERENCES jobs(job_id),
+            FOREIGN KEY (application_id) REFERENCES applications(application_id),
+            FOREIGN KEY (complainant_id) REFERENCES users(user_id),
+            FOREIGN KEY (accused_id) REFERENCES users(user_id),
+            FOREIGN KEY (reviewed_by) REFERENCES users(user_id)
+        )
+        """)
+        cur.execute("""
+        INSERT INTO complaints_migrated (
+            complaint_id, complaint_type, job_id, application_id, complainant_id, accused_id,
+            details, agreed_payment, status, admin_notes, reviewed_by, reviewed_at, created_at
+        )
+        SELECT
+            complaint_id, complaint_type, job_id, application_id, complainant_id, accused_id,
+            details, agreed_payment, status, admin_notes, reviewed_by, reviewed_at, created_at
+        FROM complaints
+        """)
+        cur.execute("DROP TABLE complaints")
+        cur.execute("ALTER TABLE complaints_migrated RENAME TO complaints")
         conn.commit()
         conn.execute("PRAGMA foreign_keys = ON;")
 
@@ -920,6 +983,84 @@ def complete_shift(job_id: int, employer_id: int, db_path: str = DEFAULT_DB_PATH
         conn.close()
 
 
+def mark_application_paid_and_completed(
+    application_id: int,
+    employer_id: int,
+    proof_relative_path: str,
+    db_path: str = DEFAULT_DB_PATH,
+) -> bool:
+    """
+    Settles an individual worker application: saves the uploaded payment proof path,
+    marks applications.status = 'completed', and sets payment_status = 'pending_confirmation'.
+    """
+    if not proof_relative_path or not proof_relative_path.strip():
+        raise ValueError("A payment screenshot proof is required before completing payout.")
+
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    try:
+        cur.execute("BEGIN")
+        cur.execute("""
+        SELECT a.status as app_status, j.employer_id
+        FROM applications a
+        JOIN jobs j ON a.job_id = j.job_id
+        WHERE a.application_id = ?
+        """, (application_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("Application not found.")
+        if row["employer_id"] != employer_id:
+            raise ValueError("Unauthorized to settle this application.")
+        if row["app_status"] not in ("accepted", "completed"):
+            raise ValueError("Only accepted or completed applications can be marked paid.")
+
+        cur.execute("""
+        UPDATE applications
+        SET status = 'completed',
+            payment_status = 'pending_confirmation',
+            payment_proof_path = ?
+        WHERE application_id = ?
+        """, (proof_relative_path.strip(), application_id))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def confirm_payment_received(
+    application_id: int,
+    worker_id: int,
+    db_path: str = DEFAULT_DB_PATH,
+) -> bool:
+    """Worker confirms receipt of payment after reviewing the employer's screenshot proof."""
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT worker_id, payment_status FROM applications WHERE application_id = ?",
+            (application_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("Application not found.")
+        if row["worker_id"] != worker_id:
+            raise ValueError("Unauthorized to confirm payment for this application.")
+        if row["payment_status"] != "pending_confirmation":
+            raise ValueError("Payment is not currently awaiting confirmation.")
+
+        cur.execute(
+            "UPDATE applications SET payment_status = 'confirmed' WHERE application_id = ?",
+            (application_id,),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
 # ==============================================================================
 # COMPLAINTS & DISPUTE OPERATIONS
 # ==============================================================================
@@ -931,16 +1072,17 @@ def file_complaint(
     accused_id: int,
     details: str,
     agreed_payment: Optional[float] = None,
+    application_id: Optional[int] = None,
     db_path: str = DEFAULT_DB_PATH,
 ) -> int:
     """
-    Submits a dispute complaint.
-    Strictly verifies roles and application prerequisites:
-    - 'non_payment': Complainant must be a worker whose application was accepted or completed.
-    - 'no_show': Complainant must be an employer who accepted this worker.
+    Submits a dispute complaint linked to the relevant application_id:
+    - 'non_payment': Worker reports employer non-payment/fake proof on accepted/completed shift.
+    - 'unconfirmed_payment': Employer escalates when worker withholds confirmation of valid payout.
+    - 'no_show': Employer reports worker no-show on accepted/completed shift.
     """
-    if complaint_type not in ("non_payment", "no_show"):
-        raise ValueError("Complaint type must be 'non_payment' or 'no_show'.")
+    if complaint_type not in ("non_payment", "no_show", "unconfirmed_payment"):
+        raise ValueError("Complaint type must be 'non_payment', 'no_show', or 'unconfirmed_payment'.")
 
     if not details.strip():
         raise ValueError("Complaint details cannot be blank.")
@@ -948,68 +1090,104 @@ def file_complaint(
     conn = get_connection(db_path)
     cur = conn.cursor()
 
-    # 1. Non-Payment dispute verification
-    if complaint_type == "non_payment":
-        cur.execute("SELECT role FROM users WHERE user_id = ?", (complainant_id,))
-        comp = cur.fetchone()
-        if not comp or comp["role"] != "worker":
-            conn.close()
-            raise ValueError("Only workers can lodge non-payment complaints.")
+    try:
+        cur.execute("BEGIN")
+        resolved_app_id = application_id
 
-        # Worker must have an accepted or completed application for this job
+        # 1. Non-Payment dispute verification (Worker -> Employer)
+        if complaint_type == "non_payment":
+            cur.execute("SELECT role FROM users WHERE user_id = ?", (complainant_id,))
+            comp = cur.fetchone()
+            if not comp or comp["role"] != "worker":
+                raise ValueError("Only workers can lodge non-payment complaints.")
+
+            cur.execute("""
+            SELECT a.application_id, a.status, j.payment, j.employer_id
+            FROM applications a
+            JOIN jobs j ON a.job_id = j.job_id
+            WHERE a.job_id = ? AND a.worker_id = ?
+            """, (job_id, complainant_id))
+            app_row = cur.fetchone()
+            if not app_row:
+                raise ValueError("No record found of you working on this job.")
+
+            if app_row["status"] not in ("accepted", "completed"):
+                raise ValueError("Non-payment disputes can only be lodged for jobs marked 'accepted' or 'completed'.")
+
+            resolved_app_id = app_row["application_id"]
+            accused_id = app_row["employer_id"]
+            if agreed_payment is None or agreed_payment <= 0:
+                agreed_payment = app_row["payment"]
+
+            cur.execute(
+                "UPDATE applications SET payment_status = 'disputed' WHERE application_id = ?",
+                (resolved_app_id,),
+            )
+
+        # 2. Unconfirmed Payment dispute verification (Employer -> Worker)
+        elif complaint_type == "unconfirmed_payment":
+            cur.execute("SELECT role FROM users WHERE user_id = ?", (complainant_id,))
+            comp = cur.fetchone()
+            if not comp or comp["role"] != "employer":
+                raise ValueError("Only employers can report unconfirmed payment receipts.")
+
+            cur.execute("""
+            SELECT a.application_id, a.status, a.payment_status, j.employer_id, j.payment
+            FROM applications a
+            JOIN jobs j ON a.job_id = j.job_id
+            WHERE a.job_id = ? AND a.worker_id = ?
+            """, (job_id, accused_id))
+            app_row = cur.fetchone()
+            if not app_row or app_row["employer_id"] != complainant_id:
+                raise ValueError("This job does not belong to you or worker did not apply.")
+
+            if app_row["payment_status"] != "pending_confirmation":
+                raise ValueError("Unconfirmed receipt disputes apply only when payment is pending confirmation.")
+
+            resolved_app_id = app_row["application_id"]
+            if agreed_payment is None:
+                agreed_payment = app_row["payment"]
+
+            cur.execute(
+                "UPDATE applications SET payment_status = 'disputed' WHERE application_id = ?",
+                (resolved_app_id,),
+            )
+
+        # 3. No-Show dispute verification (Employer -> Worker)
+        elif complaint_type == "no_show":
+            cur.execute("SELECT role FROM users WHERE user_id = ?", (complainant_id,))
+            comp = cur.fetchone()
+            if not comp or comp["role"] != "employer":
+                raise ValueError("Only employers can report worker no-shows.")
+
+            cur.execute("""
+            SELECT a.application_id, a.status, j.employer_id, j.payment
+            FROM applications a
+            JOIN jobs j ON a.job_id = j.job_id
+            WHERE a.job_id = ? AND a.worker_id = ?
+            """, (job_id, accused_id))
+            app_row = cur.fetchone()
+            if not app_row or app_row["employer_id"] != complainant_id:
+                raise ValueError("This job does not belong to you or worker did not apply.")
+
+            if app_row["status"] not in ("accepted", "completed"):
+                raise ValueError("No-show disputes can only be filed against accepted or completed workers.")
+
+            resolved_app_id = app_row["application_id"]
+            if agreed_payment is None:
+                agreed_payment = app_row["payment"]
+
         cur.execute("""
-        SELECT a.status, j.payment, j.employer_id
-        FROM applications a
-        JOIN jobs j ON a.job_id = j.job_id
-        WHERE a.job_id = ? AND a.worker_id = ?
-        """, (job_id, complainant_id))
-        app_row = cur.fetchone()
-        if not app_row:
-            conn.close()
-            raise ValueError("No record found of you working on this job.")
-
-        if app_row["status"] not in ("accepted", "completed"):
-            conn.close()
-            raise ValueError("Non-payment disputes can only be lodged for jobs marked 'accepted' or 'completed'.")
-
-        accused_id = app_row["employer_id"]
-        if agreed_payment is None or agreed_payment <= 0:
-            agreed_payment = app_row["payment"]
-
-    # 2. No-Show dispute verification
-    elif complaint_type == "no_show":
-        cur.execute("SELECT role FROM users WHERE user_id = ?", (complainant_id,))
-        comp = cur.fetchone()
-        if not comp or comp["role"] != "employer":
-            conn.close()
-            raise ValueError("Only employers can report worker no-shows.")
-
-        cur.execute("""
-        SELECT a.status, j.employer_id, j.payment
-        FROM applications a
-        JOIN jobs j ON a.job_id = j.job_id
-        WHERE a.job_id = ? AND a.worker_id = ?
-        """, (job_id, accused_id))
-        app_row = cur.fetchone()
-        if not app_row or app_row["employer_id"] != complainant_id:
-            conn.close()
-            raise ValueError("This job does not belong to you or worker did not apply.")
-
-        if app_row["status"] not in ("accepted", "completed"):
-            conn.close()
-            raise ValueError("No-show disputes can only be filed against accepted or completed workers.")
-
-        if agreed_payment is None:
-            agreed_payment = app_row["payment"]
-
-    cur.execute("""
-    INSERT INTO complaints (complaint_type, job_id, complainant_id, accused_id, details, agreed_payment, status)
-    VALUES (?, ?, ?, ?, ?, ?, 'submitted')
-    """, (complaint_type, job_id, complainant_id, accused_id, details.strip(), agreed_payment))
-    conn.commit()
-    complaint_id = cur.lastrowid
-    conn.close()
-    return complaint_id
+        INSERT INTO complaints (complaint_type, job_id, application_id, complainant_id, accused_id, details, agreed_payment, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'submitted')
+        """, (complaint_type, job_id, resolved_app_id, complainant_id, accused_id, details.strip(), agreed_payment))
+        conn.commit()
+        return cur.lastrowid
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def get_all_complaints(
@@ -1017,26 +1195,39 @@ def get_all_complaints(
     status: Optional[str] = None,
     db_path: str = DEFAULT_DB_PATH,
 ) -> List[Dict[str, Any]]:
-    """Fetches all complaints with complainant, accused, and job details."""
+    """Fetches all complaints with complainant, accused, job, and application payment evidence details."""
     conn = get_connection(db_path)
     cur = conn.cursor()
 
     query = """
     SELECT c.*,
            j.title as job_title, j.category as job_category, j.district as job_district,
-           j.locality as job_locality, j.job_date, j.payment as job_payment,
+           j.locality as job_locality, j.job_date, j.payment as job_payment, j.employer_id as job_employer_id,
            u1.name as complainant_name, u1.phone as complainant_phone, u1.role as complainant_role,
            u2.name as accused_name, u2.phone as accused_phone, u2.role as accused_role,
-           u2.is_blacklisted as accused_is_blacklisted, u2.is_suspended as accused_is_suspended
+           u2.is_blacklisted as accused_is_blacklisted, u2.is_suspended as accused_is_suspended,
+           a.application_id as linked_application_id,
+           a.status as application_status,
+           a.payment_status as payment_status,
+           a.payment_proof_path as payment_proof_path
     FROM complaints c
     JOIN jobs j ON c.job_id = j.job_id
     JOIN users u1 ON c.complainant_id = u1.user_id
     JOIN users u2 ON c.accused_id = u2.user_id
+    LEFT JOIN applications a ON a.application_id = COALESCE(
+        c.application_id,
+        (SELECT a2.application_id FROM applications a2
+         WHERE a2.job_id = c.job_id
+           AND a2.worker_id = CASE WHEN u1.role = 'worker' THEN c.complainant_id ELSE c.accused_id END
+         LIMIT 1)
+    )
     WHERE 1=1
     """
     params: List[Any] = []
 
-    if complaint_type and complaint_type != "all":
+    if complaint_type == "payment_disputes":
+        query += " AND c.complaint_type IN ('non_payment', 'unconfirmed_payment')"
+    elif complaint_type and complaint_type != "all":
         query += " AND c.complaint_type = ?"
         params.append(complaint_type)
 
@@ -1075,31 +1266,52 @@ def review_complaint(
     new_status: str,
     admin_id: int,
     admin_notes: str = "",
+    fault_party: Optional[str] = None,
     db_path: str = DEFAULT_DB_PATH,
 ) -> Dict[str, Any]:
     """
-    Admin resolves a complaint.
-    STRICT BACKEND ENFORCEMENT:
-    - If non_payment verified: Accused employer is blacklisted (is_blacklisted = 1).
-    - If no_show verified: Issue a strike to accused worker. If active strikes >= 3, suspend worker (is_suspended = 1).
+    Admin resolves a complaint with bilateral support:
+    - fault_party == 'employer' (or default for 'non_payment'): Blacklists employer (is_blacklisted = 1).
+    - fault_party == 'worker' (or default for 'no_show' / 'unconfirmed_payment'):
+      Issues an active strike to the worker (>= 3 suspends worker), and if it is a
+      payment dispute, marks the application's payment_status = 'confirmed'.
     """
     if new_status not in ("verified", "dismissed", "under_review"):
         raise ValueError("Invalid review status.")
 
+    if fault_party is not None and fault_party not in ("employer", "worker"):
+        raise ValueError("fault_party must be 'employer' or 'worker'.")
+
     conn = get_connection(db_path)
     cur = conn.cursor()
 
-    cur.execute("SELECT * FROM complaints WHERE complaint_id = ?", (complaint_id,))
+    cur.execute("""
+    SELECT c.*, j.employer_id as job_employer_id,
+           u1.role as complainant_role
+    FROM complaints c
+    JOIN jobs j ON c.job_id = j.job_id
+    JOIN users u1 ON c.complainant_id = u1.user_id
+    WHERE c.complaint_id = ?
+    """, (complaint_id,))
     complaint = cur.fetchone()
     if not complaint:
         conn.close()
         raise ValueError("Complaint not found.")
 
     c_dict = dict(complaint)
-    accused_id = c_dict["accused_id"]
     complaint_type = c_dict["complaint_type"]
+    employer_id = c_dict["job_employer_id"]
+    worker_id = c_dict["complainant_id"] if c_dict["complainant_role"] == "worker" else c_dict["accused_id"]
 
-    # Update complaint
+    app_id = c_dict.get("application_id")
+    if not app_id:
+        cur.execute(
+            "SELECT application_id FROM applications WHERE job_id = ? AND worker_id = ? LIMIT 1",
+            (c_dict["job_id"], worker_id),
+        )
+        app_row = cur.fetchone()
+        app_id = app_row["application_id"] if app_row else None
+
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cur.execute("""
     UPDATE complaints
@@ -1113,32 +1325,42 @@ def review_complaint(
         "employer_blacklisted": False,
         "strike_issued": False,
         "worker_suspended": False,
+        "payment_confirmed": False,
         "active_strikes": 0,
     }
 
     if new_status == "verified":
-        if complaint_type == "non_payment":
-            # Blacklist employer
-            cur.execute("UPDATE users SET is_blacklisted = 1 WHERE user_id = ?", (accused_id,))
+        target_fault = fault_party
+        if target_fault is None:
+            target_fault = "employer" if complaint_type == "non_payment" else "worker"
+
+        if target_fault == "employer":
+            cur.execute("UPDATE users SET is_blacklisted = 1 WHERE user_id = ?", (employer_id,))
             result_info["employer_blacklisted"] = True
 
-        elif complaint_type == "no_show":
-            # Issue strike for worker
+        elif target_fault == "worker":
+            reason_txt = (
+                f"Verified No-Show complaint #{complaint_id}"
+                if complaint_type == "no_show"
+                else f"False non-payment / withheld confirmation on complaint #{complaint_id}"
+            )
             cur.execute("""
             INSERT INTO strikes (worker_id, complaint_id, reason, is_active)
             VALUES (?, ?, ?, 1)
-            """, (accused_id, complaint_id, f"Verified No-Show complaint #{complaint_id}"))
+            """, (worker_id, complaint_id, reason_txt))
             result_info["strike_issued"] = True
 
-            # Calculate active strikes
-            cur.execute("SELECT COUNT(*) as strike_count FROM strikes WHERE worker_id = ? AND is_active = 1", (accused_id,))
+            cur.execute("SELECT COUNT(*) as strike_count FROM strikes WHERE worker_id = ? AND is_active = 1", (worker_id,))
             strike_count = cur.fetchone()["strike_count"]
             result_info["active_strikes"] = strike_count
 
-            # If >= 3 strikes, suspend worker
             if strike_count >= 3:
-                cur.execute("UPDATE users SET is_suspended = 1 WHERE user_id = ?", (accused_id,))
+                cur.execute("UPDATE users SET is_suspended = 1 WHERE user_id = ?", (worker_id,))
                 result_info["worker_suspended"] = True
+
+            if complaint_type in ("non_payment", "unconfirmed_payment") and app_id:
+                cur.execute("UPDATE applications SET payment_status = 'confirmed' WHERE application_id = ?", (app_id,))
+                result_info["payment_confirmed"] = True
 
     conn.commit()
     conn.close()
@@ -1370,7 +1592,7 @@ def get_admin_metrics(db_path: str = DEFAULT_DB_PATH) -> Dict[str, Any]:
     cur.execute("SELECT COUNT(*) as c FROM complaints WHERE status = 'submitted'")
     pending_complaints = cur.fetchone()["c"]
 
-    cur.execute("SELECT COUNT(*) as c FROM complaints WHERE complaint_type = 'non_payment' AND status = 'submitted'")
+    cur.execute("SELECT COUNT(*) as c FROM complaints WHERE complaint_type IN ('non_payment', 'unconfirmed_payment') AND status = 'submitted'")
     pending_wage_disputes = cur.fetchone()["c"]
 
     cur.execute("SELECT COUNT(*) as c FROM complaints WHERE complaint_type = 'no_show' AND status = 'submitted'")

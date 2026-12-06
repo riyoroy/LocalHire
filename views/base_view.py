@@ -13,6 +13,7 @@ if PROJECT_ROOT not in sys.path:
 
 from typing import Any, Callable, Dict, Optional, Tuple
 import customtkinter as ctk
+from PIL import Image, ImageOps
 from tkintermapview import TkinterMapView
 
 from coordinates import (
@@ -976,6 +977,98 @@ class BaseView(ctk.CTkFrame):
             corner_radius=8,
             command=reset_pin,
         ).pack(side="right", padx=(0, 6))
+
+    @staticmethod
+    def load_proof_ctk_image(
+        relative_or_abs_path: Optional[str],
+        max_size: Tuple[int, int] = (540, 340),
+    ) -> Optional[ctk.CTkImage]:
+        """Safely loads a payment screenshot proof as a scaled CTkImage, or returns None."""
+        if not relative_or_abs_path:
+            return None
+        full_path = (
+            relative_or_abs_path
+            if os.path.isabs(relative_or_abs_path)
+            else os.path.join(PROJECT_ROOT, relative_or_abs_path)
+        )
+        if not os.path.exists(full_path):
+            return None
+        try:
+            with Image.open(full_path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail(max_size, Image.Resampling.LANCZOS)
+                w, h = im.size
+                return ctk.CTkImage(light_image=im.copy(), dark_image=im.copy(), size=(w, h))
+        except Exception:
+            return None
+
+    def show_image_preview_modal(
+        self,
+        title: str,
+        image_path: Optional[str],
+        subtitle: str = "",
+    ) -> None:
+        """Opens a modal displaying an uploaded payment screenshot proof."""
+        modal = self.show_modal(title=title, width=620, height=520)
+        modal.resizable(True, True)
+
+        card = ctk.CTkFrame(
+            modal,
+            fg_color=COLOR_CARD,
+            corner_radius=14,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+
+        btn_box = ctk.CTkFrame(card, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", padx=16, pady=(8, 14))
+
+        ctk.CTkButton(
+            btn_box,
+            text="Close",
+            font=FONT_BODY_BOLD,
+            width=110,
+            height=36,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=modal.destroy,
+        ).pack(side="right")
+
+        if subtitle:
+            ctk.CTkLabel(
+                card,
+                text=subtitle,
+                font=FONT_SMALL,
+                text_color=COLOR_MUTED_TEXT,
+                wraplength=560,
+                justify="left",
+            ).pack(anchor="w", padx=16, pady=(14, 8))
+
+        img_frame = ctk.CTkFrame(
+            card,
+            fg_color="#0f172a",
+            corner_radius=10,
+            border_width=1,
+            border_color=COLOR_BORDER,
+        )
+        img_frame.pack(fill="both", expand=True, padx=16, pady=(6, 4))
+
+        ctk_img = self.load_proof_ctk_image(image_path, max_size=(560, 360))
+        if ctk_img is not None:
+            lbl = ctk.CTkLabel(img_frame, text="", image=ctk_img)
+            lbl.image = ctk_img
+            lbl.place(relx=0.5, rely=0.5, anchor="center")
+        else:
+            self.create_empty_state(
+                img_frame,
+                title="No Payment Screenshot Uploaded",
+                subtitle="No valid payment proof image is attached to this record.",
+                icon="🖼️",
+            )
 
 
 if __name__ == "__main__":

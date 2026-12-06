@@ -10,6 +10,12 @@ __pycache__/
 # SQLite database (so you don't commit test data or lock conflicts)
 localhire.db
 
+# OpenStreetMap disk tile cache
+.tile_cache/
+
+# Uploaded payment screenshot proofs
+assets/proofs/
+
 # OS / Editor specific
 .vscode/
 .idea/

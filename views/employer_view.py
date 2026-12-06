@@ -5,8 +5,11 @@ applicant review with Haversine proximity, candidate decisions, and no-show repo
 """
 
 import os
+import shutil
 import sys
 import threading
+import time
+from tkinter import filedialog
 
 # Ensure project root directory is on sys.path so direct file execution works
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -296,19 +299,6 @@ class EmployerView(BaseView):
         status_menu.pack(side="left")
         status_menu.set(job_status)
 
-        if accepted_cnt > 0 and job_status in ("open", "closed", "filled"):
-            ctk.CTkButton(
-                status_frame,
-                text="✓ Mark Shift Completed",
-                font=FONT_SMALL_BOLD,
-                width=145,
-                height=28,
-                fg_color=COLOR_SUCCESS,
-                hover_color=COLOR_SUCCESS_HOVER,
-                corner_radius=6,
-                command=lambda jid=job["job_id"], jtitle=job["title"]: self._handle_complete_shift(jid, jtitle),
-            ).pack(side="left", padx=(8, 0))
-
         if job_status == "open":
             ctk.CTkButton(
                 status_frame,
@@ -519,17 +509,17 @@ class EmployerView(BaseView):
                 corner_radius=6,
             ).pack(side="left", padx=6)
 
-            # Mark Completed & Review button
+            # Per-worker Pay & Complete button (requires screenshot proof)
             ctk.CTkButton(
                 right,
-                text="✓ Mark Completed & Review",
+                text="💳 Pay & Complete",
                 font=FONT_SMALL_BOLD,
-                width=180,
+                width=135,
                 height=30,
                 fg_color=COLOR_SUCCESS,
                 hover_color=COLOR_SUCCESS_HOVER,
                 corner_radius=6,
-                command=lambda j=job, a=applicant: self._open_review_modal(j, a),
+                command=lambda j=job, a=applicant: self._open_pay_and_complete_modal(j, a),
             ).pack(side="left", padx=4)
 
             # Report Issue (No-Show) button
@@ -556,32 +546,88 @@ class EmployerView(BaseView):
             ).pack(side="left", padx=6)
 
         elif app_status == "completed":
+            p_status = applicant.get("payment_status", "unpaid")
+            proof_path = applicant.get("payment_proof_path")
+
+            p_badge_map = {
+                "pending_confirmation": ("PENDING CONFIRMATION", "#78350f", "#fbbf24"),
+                "confirmed": ("PAID & CONFIRMED", "#064e3b", "#34d399"),
+                "disputed": ("PAYMENT DISPUTED", COLOR_DANGER, "#ffffff"),
+                "unpaid": ("UNPAID", "#78350f", "#fbbf24"),
+            }
+            p_txt, p_bg, p_fg = p_badge_map.get(p_status, ("COMPLETED", "#7c3aed", "#ffffff"))
             ctk.CTkLabel(
                 right,
-                text=" COMPLETED ",
+                text=f" {p_txt} ",
                 font=FONT_BADGE,
-                fg_color="#7c3aed",
-                text_color="#ffffff",
+                fg_color=p_bg,
+                text_color=p_fg,
                 corner_radius=6,
-            ).pack(side="left", padx=6)
+            ).pack(side="left", padx=4)
+
+            if proof_path:
+                ctk.CTkButton(
+                    right,
+                    text="🖼️ Proof",
+                    font=FONT_SMALL_BOLD,
+                    width=75,
+                    height=30,
+                    fg_color=COLOR_BTN_SECONDARY_BG,
+                    hover_color=COLOR_BTN_SECONDARY_HOVER,
+                    border_width=1,
+                    border_color=COLOR_BTN_SECONDARY_BORDER,
+                    corner_radius=6,
+                    command=lambda pp=proof_path, a=applicant, j=job: self.show_image_preview_modal(
+                        title=f"Payment Proof — {a['worker_name']}",
+                        image_path=pp,
+                        subtitle=f"Shift: {j['title']}  •  Amount: ₹{j['payment']:.0f}",
+                    ),
+                ).pack(side="left", padx=3)
+
+            if p_status == "unpaid":
+                ctk.CTkButton(
+                    right,
+                    text="💳 Pay & Complete",
+                    font=FONT_SMALL_BOLD,
+                    width=130,
+                    height=30,
+                    fg_color=COLOR_SUCCESS,
+                    hover_color=COLOR_SUCCESS_HOVER,
+                    corner_radius=6,
+                    command=lambda j=job, a=applicant: self._open_pay_and_complete_modal(j, a),
+                ).pack(side="left", padx=3)
+            elif p_status == "pending_confirmation":
+                ctk.CTkButton(
+                    right,
+                    text="Report Unconfirmed Receipt",
+                    font=FONT_SMALL_BOLD,
+                    width=165,
+                    height=30,
+                    fg_color=COLOR_BTN_SECONDARY_BG,
+                    hover_color=COLOR_DANGER,
+                    border_width=1,
+                    border_color=COLOR_BTN_SECONDARY_BORDER,
+                    corner_radius=6,
+                    command=lambda j=job, a=applicant: self._open_unconfirmed_payment_modal(j, a),
+                ).pack(side="left", padx=3)
 
             ctk.CTkButton(
                 right,
                 text="★ Leave Review",
                 font=FONT_SMALL_BOLD,
-                width=115,
+                width=110,
                 height=30,
                 fg_color=COLOR_PRIMARY,
                 hover_color=COLOR_PRIMARY_HOVER,
                 corner_radius=6,
                 command=lambda j=job, a=applicant: self._open_review_modal(j, a),
-            ).pack(side="left", padx=4)
+            ).pack(side="left", padx=3)
 
             ctk.CTkButton(
                 right,
                 text="Report Issue",
                 font=FONT_SMALL_BOLD,
-                width=100,
+                width=95,
                 height=30,
                 fg_color=COLOR_BTN_SECONDARY_BG,
                 hover_color=COLOR_DANGER,
@@ -589,7 +635,7 @@ class EmployerView(BaseView):
                 border_color=COLOR_BTN_SECONDARY_BORDER,
                 corner_radius=6,
                 command=lambda j=job, a=applicant: self._open_no_show_modal(j, a),
-            ).pack(side="left", padx=4)
+            ).pack(side="left", padx=3)
 
         else:
             ctk.CTkLabel(
@@ -1636,6 +1682,240 @@ class EmployerView(BaseView):
                 wraplength=490,
                 justify="left",
             ).pack(anchor="w", pady=(2, 0))
+
+    # ==========================================================================
+    # MODAL: PAY & COMPLETE (MANDATORY SCREENSHOT PROOF)
+    # ==========================================================================
+    def _open_pay_and_complete_modal(self, job: Dict[str, Any], applicant: Dict[str, Any]) -> None:
+        """Requires employer to attach a payment screenshot before marking worker completed."""
+        user = self.app.session.current_user
+        if not user:
+            return
+
+        modal = self.show_modal(title="Pay & Complete Worker Shift", width=560, height=560)
+        modal.resizable(True, True)
+
+        card = ctk.CTkFrame(modal, fg_color=COLOR_CARD, corner_radius=14, border_width=1, border_color=COLOR_BORDER)
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+
+        btn_box = ctk.CTkFrame(card, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", padx=16, pady=(8, 14))
+
+        content = ctk.CTkFrame(card, fg_color="transparent")
+        content.pack(side="top", fill="both", expand=True, padx=16, pady=(14, 0))
+
+        ctk.CTkLabel(content, text="Submit Payment Screenshot", font=FONT_SECTION, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        ctk.CTkLabel(
+            content,
+            text="Attach proof of payout (UPI/bank transfer screenshot). Worker will be asked to confirm receipt.",
+            font=FONT_SMALL,
+            text_color=COLOR_MUTED_TEXT,
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 10))
+
+        summary = ctk.CTkFrame(content, fg_color=COLOR_CARD_ALT, corner_radius=10, border_width=1, border_color=COLOR_BORDER)
+        summary.pack(fill="x", pady=(0, 12))
+        s_in = ctk.CTkFrame(summary, fg_color="transparent")
+        s_in.pack(fill="x", padx=12, pady=10)
+        ctk.CTkLabel(s_in, text=f"Shift: {job['title']}", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        ctk.CTkLabel(s_in, text=f"Worker: {applicant['worker_name']} (📞 {applicant['worker_phone']})", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        ctk.CTkLabel(s_in, text=f"Agreed Shift Pay: ₹{job['payment']:.0f}", font=FONT_BODY_BOLD, text_color=COLOR_SUCCESS).pack(anchor="w", pady=(2, 0))
+
+        selected_file: Dict[str, Optional[str]] = {"path": None}
+
+        pick_row = ctk.CTkFrame(content, fg_color="transparent")
+        pick_row.pack(fill="x", pady=(0, 8))
+
+        file_lbl = ctk.CTkLabel(pick_row, text="No screenshot selected", font=FONT_SMALL, text_color=COLOR_WARNING)
+        file_lbl.pack(side="left", fill="x", expand=True)
+
+        preview_box = ctk.CTkFrame(content, fg_color="#0f172a", corner_radius=10, border_width=1, border_color=COLOR_BORDER, height=220)
+        preview_box.pack(fill="both", expand=True, pady=(0, 6))
+        preview_box.pack_propagate(False)
+
+        preview_lbl = ctk.CTkLabel(preview_box, text="Screenshot preview will appear here", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT)
+        preview_lbl.place(relx=0.5, rely=0.5, anchor="center")
+
+        def choose_screenshot() -> None:
+            path = filedialog.askopenfilename(
+                parent=modal,
+                title="Select Payment Screenshot",
+                filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp")],
+            )
+            if not path:
+                return
+            selected_file["path"] = path
+            file_lbl.configure(text=os.path.basename(path), text_color=COLOR_SUCCESS)
+            ctk_img = self.load_proof_ctk_image(path, max_size=(460, 200))
+            if ctk_img is not None:
+                preview_lbl.configure(image=ctk_img, text="")
+                preview_lbl.image = ctk_img
+
+        ctk.CTkButton(
+            pick_row,
+            text="📎 Choose Screenshot",
+            width=160,
+            height=34,
+            font=FONT_SMALL_BOLD,
+            fg_color=COLOR_PRIMARY,
+            hover_color=COLOR_PRIMARY_HOVER,
+            corner_radius=8,
+            command=choose_screenshot,
+        ).pack(side="right")
+
+        def submit_payout() -> None:
+            src_path = selected_file["path"]
+            if not src_path or not os.path.exists(src_path):
+                self.show_alert("Screenshot Required", "Please attach a payment screenshot before marking paid.", is_error=True)
+                return
+
+            ext = os.path.splitext(src_path)[1].lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+                self.show_alert("Invalid File", "Supported formats: .png, .jpg, .jpeg, .webp", is_error=True)
+                return
+
+            os.makedirs(database.PROOFS_DIR, exist_ok=True)
+            app_id = applicant["application_id"]
+            filename = f"app_{app_id}_{int(time.time())}{ext}"
+            dest_abs = os.path.join(database.PROOFS_DIR, filename)
+            rel_path = os.path.join("assets", "proofs", filename).replace("\\", "/")
+
+            try:
+                shutil.copy2(src_path, dest_abs)
+                database.mark_application_paid_and_completed(
+                    application_id=app_id,
+                    employer_id=user["user_id"],
+                    proof_relative_path=rel_path,
+                )
+                modal.destroy()
+                self.refresh_listings()
+                self.show_alert(
+                    "Payment Proof Submitted",
+                    f"Screenshot saved for {applicant['worker_name']}. Status is now 'Completed (Pending Worker Confirmation)' and Leave Review is unlocked.",
+                )
+            except Exception as e:
+                self.show_alert("Submission Failed", str(e), is_error=True)
+
+        ctk.CTkButton(
+            btn_box,
+            text="Cancel",
+            font=FONT_BODY_BOLD,
+            height=38,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=modal.destroy,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ctk.CTkButton(
+            btn_box,
+            text="✓ Submit Proof & Complete",
+            font=FONT_BODY_BOLD,
+            height=38,
+            fg_color=COLOR_SUCCESS,
+            hover_color=COLOR_SUCCESS_HOVER,
+            corner_radius=8,
+            command=submit_payout,
+        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
+
+    # ==========================================================================
+    # MODAL: REPORT UNCONFIRMED PAYMENT RECEIPT
+    # ==========================================================================
+    def _open_unconfirmed_payment_modal(self, job: Dict[str, Any], applicant: Dict[str, Any]) -> None:
+        """Allows employer to escalate to Admin when worker refuses to confirm a valid payout."""
+        modal = self.show_modal(title="Report Unconfirmed Receipt", width=500, height=440)
+
+        card = ctk.CTkFrame(modal, fg_color=COLOR_CARD, corner_radius=14, border_width=1, border_color=COLOR_BORDER)
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+
+        btn_box = ctk.CTkFrame(card, fg_color="transparent")
+        btn_box.pack(side="bottom", fill="x", padx=16, pady=(8, 14))
+
+        content = ctk.CTkFrame(card, fg_color="transparent")
+        content.pack(side="top", fill="both", expand=True, padx=16, pady=(14, 0))
+
+        ctk.CTkLabel(content, text="Escalate Unconfirmed Payment", font=FONT_SECTION, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        ctk.CTkLabel(
+            content,
+            text="Admin will inspect your uploaded payment screenshot. Verified false non-confirmation issues a strike to the worker.",
+            font=FONT_SMALL,
+            text_color=COLOR_MUTED_TEXT,
+            wraplength=450,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 10))
+
+        info = ctk.CTkFrame(content, fg_color=COLOR_CARD_ALT, corner_radius=8, border_width=1, border_color=COLOR_BORDER)
+        info.pack(fill="x", pady=(0, 10))
+        in_box = ctk.CTkFrame(info, fg_color="transparent")
+        in_box.pack(fill="x", padx=12, pady=10)
+        ctk.CTkLabel(in_box, text=f"Shift: {job['title']}", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w")
+        ctk.CTkLabel(in_box, text=f"Worker: {applicant['worker_name']} (📞 {applicant['worker_phone']})", font=FONT_SMALL, text_color=COLOR_MUTED_TEXT).pack(anchor="w")
+        ctk.CTkLabel(in_box, text=f"Agreed Pay: ₹{job['payment']:.0f}", font=FONT_BODY_BOLD, text_color=COLOR_SUCCESS).pack(anchor="w")
+
+        ctk.CTkLabel(content, text="Dispute Statement", font=FONT_BODY_BOLD, text_color=COLOR_TITLE_TEXT).pack(anchor="w", pady=(4, 2))
+        details_box = ctk.CTkTextbox(
+            content,
+            height=95,
+            font=FONT_BODY,
+            fg_color=COLOR_INPUT_BG,
+            border_color="#334155",
+            border_width=1,
+            corner_radius=8,
+        )
+        details_box.pack(fill="x", pady=(0, 8))
+        details_box.insert("1.0", "Paid agreed shift wage and uploaded transfer screenshot, but worker has not confirmed receipt.")
+
+        def submit_unconfirmed() -> None:
+            details_text = details_box.get("1.0", "end").strip()
+            user = self.app.session.current_user
+            if not user:
+                return
+            try:
+                database.file_complaint(
+                    complaint_type="unconfirmed_payment",
+                    job_id=job["job_id"],
+                    complainant_id=user["user_id"],
+                    accused_id=applicant["worker_id"],
+                    details=details_text,
+                    agreed_payment=float(job["payment"]),
+                    application_id=applicant["application_id"],
+                )
+                modal.destroy()
+                self.refresh_listings()
+                self.refresh_disputes_tab()
+                self.show_alert(
+                    "Dispute Submitted",
+                    "Your unconfirmed receipt dispute has been sent to the Admin review queue.",
+                )
+            except ValueError as e:
+                self.show_alert("Submission Failed", str(e), is_error=True)
+
+        ctk.CTkButton(
+            btn_box,
+            text="Cancel",
+            font=FONT_BODY_BOLD,
+            height=38,
+            fg_color=COLOR_BTN_SECONDARY_BG,
+            hover_color=COLOR_BTN_SECONDARY_HOVER,
+            border_width=1,
+            border_color=COLOR_BTN_SECONDARY_BORDER,
+            corner_radius=8,
+            command=modal.destroy,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ctk.CTkButton(
+            btn_box,
+            text="Submit to Admin",
+            font=FONT_BODY_BOLD,
+            height=38,
+            fg_color=COLOR_DANGER,
+            hover_color=COLOR_DANGER_HOVER,
+            corner_radius=8,
+            command=submit_unconfirmed,
+        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
 
 
 if __name__ == "__main__":
